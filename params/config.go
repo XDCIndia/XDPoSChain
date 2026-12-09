@@ -83,6 +83,8 @@ type ChainConfig struct {
 	PragueBlock     *big.Int `json:"pragueBlock,omitempty"`
 	OsakaBlock      *big.Int `json:"osakaBlock,omitempty"`
 	AmsterdamBlock  *big.Int `json:"amsterdamBlock,omitempty"`
+	PQBlock         *big.Int `json:"pqBlock,omitempty"`         // PQ precompile activation (0x0113, 0x0115)
+	PQConsensusBlock *big.Int `json:"pqConsensusBlock,omitempty"` // Hybrid seal switch block
 
 	TIP2019Block                *big.Int `json:"tip2019Block,omitempty"`
 	TIPSigningBlock             *big.Int `json:"tipSigningBlock,omitempty"`

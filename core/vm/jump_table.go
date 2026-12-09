@@ -100,7 +100,8 @@ func validate(jt JumpTable) JumpTable {
 // configs that run every fork from block zero do reach the table.
 func newAmsterdamInstructionSet() JumpTable {
 	instructionSet := newOsakaInstructionSet()
-	enable8024(&instructionSet) // EIP-8024 (Backward compatible SWAPN, DUPN, EXCHANGE)
+	enable8024(&instructionSet)      // EIP-8024 (SWAPN, DUPN, EXCHANGE)
+	enable8037_8038(&instructionSet) // EIP-8037/8038 state gas metering + access repricing
 	return validate(instructionSet)
 }
 

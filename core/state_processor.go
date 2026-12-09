@@ -125,6 +125,27 @@ func ApplyMulticall3HardFork(config *params.ChainConfig, statedb vm.StateDB, blo
 	statedb.SetNonce(params.Multicall3Address, 1, tracing.NonceChangeUnspecified)
 }
 
+// ApplyEIP7997HardFork installs the EIP-7997 deterministic deployment factory
+// at params.DeterministicFactoryAddress on every block from AmsterdamBlock.
+// If no code is there the factory code is installed and nonce 0 becomes 1;
+// the same code already there is left alone; other code panics.
+func ApplyEIP7997HardFork(config *params.ChainConfig, statedb vm.StateDB, blockNumber *big.Int) {
+	if !config.IsAmsterdam(blockNumber) || blockNumber.Sign() == 0 {
+		return
+	}
+	if code := statedb.GetCode(params.DeterministicFactoryAddress); len(code) > 0 {
+		if !bytes.Equal(code, params.DeterministicFactoryCode) {
+			panic(fmt.Sprintf("eip-7997 factory code mismatch: have %x want %x",
+				crypto.Keccak256(code), crypto.Keccak256(params.DeterministicFactoryCode)))
+		}
+		return
+	}
+	statedb.SetCode(params.DeterministicFactoryAddress, params.DeterministicFactoryCode)
+	if statedb.GetNonce(params.DeterministicFactoryAddress) == 0 {
+		statedb.SetNonce(params.DeterministicFactoryAddress, 1, tracing.NonceChangeUnspecified)
+	}
+}
+
 // ApplyBlockLevelHooks applies the block level state changes block processing
 // performs before the first transaction: the two statedb mutations, then the
 // parent hash history write. The caller owns the EVM; the DAO fork stays out,
@@ -133,6 +154,7 @@ func ApplyBlockLevelHooks(parentHash common.Hash, evm *vm.EVM) {
 	config, blockNumber := evm.ChainConfig(), evm.Context.BlockNumber
 	ApplyTIPSigningHardFork(config, evm.StateDB, blockNumber)
 	ApplyMulticall3HardFork(config, evm.StateDB, blockNumber)
+	ApplyEIP7997HardFork(config, evm.StateDB, blockNumber)
 	ProcessParentBlockHash(parentHash, evm)
 }
 
@@ -148,13 +170,16 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, tra
 		return nil, nil, 0, err
 	}
 	var (
-		receipts    = make([]*types.Receipt, 0, len(block.Transactions()))
-		usedGas     = new(uint64)
-		header      = block.Header()
-		blockHash   = block.Hash()
-		blockNumber = block.Number()
-		allLogs     []*types.Log
-		gp          = new(GasPool).AddGas(block.GasLimit())
+		receipts        = make([]*types.Receipt, 0, len(block.Transactions()))
+		usedGas         = new(uint64) // cumulative receipt gas (for receipts root)
+		header          = block.Header()
+		blockHash       = block.Hash()
+		blockNumber     = block.Number()
+		allLogs         []*types.Log
+		gp              = new(GasPool).AddGas(block.GasLimit())
+		amsterdam       = p.config.IsAmsterdam(blockNumber)
+		cumulativeExec  uint64 // Amsterdam EIP-8037: execution dimension
+		cumulativeState uint64 // Amsterdam EIP-8037: state dimension
 	)
 
 	var tracingStateDB = vm.StateDB(statedb)
@@ -220,7 +245,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, tra
 		}
 		statedb.SetTxContext(tx.Hash(), i)
 
-		receipt, gas, tokenFeeUsed, err := ApplyTransactionWithEVM(msg, gp, statedb, blockNumber, blockHash, tx, usedGas, evm, balanceFee)
+		receipt, gas, txStateGas, tokenFeeUsed, err := ApplyTransactionWithEVM(msg, gp, statedb, blockNumber, blockHash, tx, usedGas, evm, balanceFee)
 		if err != nil {
 			return nil, nil, 0, fmt.Errorf("could not apply tx %d [%v]: %w", i, tx.Hash().Hex(), err)
 		}
@@ -232,13 +257,31 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, tra
 			balanceUpdated[*tx.To()] = tokensFee[*tx.To()]
 			totalFeeUsed = totalFeeUsed.Add(totalFeeUsed, fee)
 		}
+		// Amsterdam EIP-8037: accumulate the execution and state dimensions
+		// separately so we can report block gas used as max(exec, state).
+		if amsterdam {
+			cumulativeState += txStateGas
+			if gas >= txStateGas {
+				cumulativeExec += gas - txStateGas
+			}
+		}
 	}
 	tracingStateDB.UpdateTRC21Fee(balanceUpdated, totalFeeUsed)
 
 	// Finalize the block, applying any consensus engine specific extras (e.g. block rewards)
 	p.engine.Finalize(p.bc, header, tracingStateDB, parentState, block.Transactions(), block.Uncles(), receipts)
 
-	return receipts, allLogs, *usedGas, nil
+	// Amsterdam EIP-8037: block gas used = max(execution dimension, state dimension).
+	// Pre-Amsterdam: block gas used = cumulative receipt gas (unchanged behaviour).
+	blockGasUsed := *usedGas
+	if amsterdam && (cumulativeExec > 0 || cumulativeState > 0) {
+		if cumulativeExec > cumulativeState {
+			blockGasUsed = cumulativeExec
+		} else {
+			blockGasUsed = cumulativeState
+		}
+	}
+	return receipts, allLogs, blockGasUsed, nil
 }
 
 func (p *StateProcessor) ProcessBlockNoValidator(cBlock *CalculatedBlock, statedb *state.StateDB, tradingState *tradingstate.TradingStateDB, cfg vm.Config, tokensFee map[common.Address]*big.Int) (types.Receipts, []*types.Log, uint64, error) {
@@ -328,7 +371,7 @@ func (p *StateProcessor) ProcessBlockNoValidator(cBlock *CalculatedBlock, stated
 		}
 		statedb.SetTxContext(tx.Hash(), i)
 
-		receipt, gas, tokenFeeUsed, err := ApplyTransactionWithEVM(msg, gp, statedb, blockNumber, blockHash, tx, usedGas, evm, balanceFee)
+		receipt, gas, _, tokenFeeUsed, err := ApplyTransactionWithEVM(msg, gp, statedb, blockNumber, blockHash, tx, usedGas, evm, balanceFee)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -414,7 +457,7 @@ func finaliseTxState(config *params.ChainConfig, statedb vm.StateDB, blockNumber
 // ApplyTransactionWithEVM attempts to apply a transaction to the given state database
 // and uses the input parameters for its environment similar to ApplyTransaction. However,
 // this method takes an already created EVM instance as input.
-func ApplyTransactionWithEVM(msg *Message, gp *GasPool, statedb *state.StateDB, blockNumber *big.Int, blockHash common.Hash, tx *types.Transaction, usedGas *uint64, evm *vm.EVM, balanceFee *big.Int) (receipt *types.Receipt, gasUsed uint64, tokenFeeUsed bool, err error) {
+func ApplyTransactionWithEVM(msg *Message, gp *GasPool, statedb *state.StateDB, blockNumber *big.Int, blockHash common.Hash, tx *types.Transaction, usedGas *uint64, evm *vm.EVM, balanceFee *big.Int) (receipt *types.Receipt, gasUsed uint64, stateGas uint64, tokenFeeUsed bool, err error) {
 	if hooks := evm.Config.Tracer; hooks != nil {
 		if hooks.OnTxStart != nil {
 			// OnTxStart runs before ApplyMessage, so the execution tx context must be visible
@@ -431,9 +474,11 @@ func ApplyTransactionWithEVM(msg *Message, gp *GasPool, statedb *state.StateDB, 
 	config := evm.ChainConfig()
 	switch routeTransaction(config, blockNumber, tx) {
 	case routeSign:
-		return ApplySignTransaction(msg, config, statedb, blockNumber, blockHash, tx, usedGas, evm)
+		r, g, tf, e := ApplySignTransaction(msg, config, statedb, blockNumber, blockHash, tx, usedGas, evm)
+		return r, g, 0, tf, e
 	case routeEmpty:
-		return ApplyEmptyTransaction(msg, config, statedb, blockNumber, blockHash, tx, usedGas, evm)
+		r, g, tf, e := ApplyEmptyTransaction(msg, config, statedb, blockNumber, blockHash, tx, usedGas, evm)
+		return r, g, 0, tf, e
 	}
 
 	applyHistoricalBalanceBypass(statedb, blockNumber, msg.From)
@@ -442,7 +487,7 @@ func ApplyTransactionWithEVM(msg *Message, gp *GasPool, statedb *state.StateDB, 
 	coinbaseOwner := statedb.GetOwner(evm.Context.Coinbase)
 	result, err := ApplyMessage(evm, msg, gp, coinbaseOwner)
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, 0, false, err
 	}
 
 	// Update the state with pending changes. evm.StateDB, not statedb: see finaliseTxState.
@@ -453,7 +498,7 @@ func ApplyTransactionWithEVM(msg *Message, gp *GasPool, statedb *state.StateDB, 
 		statedb.PayFeeWithTRC21TxFail(msg.From, *to)
 	}
 
-	return MakeReceipt(evm, result, statedb, blockNumber, blockHash, tx, *usedGas, root), result.UsedGas, balanceFee != nil, nil
+	return MakeReceipt(evm, result, statedb, blockNumber, blockHash, tx, *usedGas, root), result.UsedGas, result.StateGas, balanceFee != nil, nil
 }
 
 // MakeReceipt generates the receipt object for a transaction given its execution result.
@@ -500,7 +545,8 @@ func ApplyTransaction(tokensFee map[common.Address]*big.Int, evm *vm.EVM, gp *Ga
 	if err != nil {
 		return nil, 0, false, err
 	}
-	return ApplyTransactionWithEVM(msg, gp, statedb, header.Number, header.Hash(), tx, usedGas, evm, balanceFee)
+	r, g, _, tf, e := ApplyTransactionWithEVM(msg, gp, statedb, header.Number, header.Hash(), tx, usedGas, evm, balanceFee)
+	return r, g, tf, e
 }
 
 // ApplySignTransaction handles a transaction to the block signers address: it finalises

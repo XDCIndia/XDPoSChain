@@ -45,7 +45,7 @@ type proposeBlockHandlerFn func(header *types.Header) error
 var (
 	MaxHashFetch    = 512 // Amount of hashes to be fetched per retrieval request
 	MaxBlockFetch   = 128 // Amount of blocks to be fetched per retrieval request
-	MaxHeaderFetch  = 192 // Amount of block headers to be fetched per retrieval request
+	MaxHeaderFetch  = 128 // Amount of block headers to be fetched per retrieval request; reduced from 192 so each batch fits in xOneRS's 2 MB per-response cap even for hybrid (14 KB) headers
 	MaxSkeletonSize = 128 // Number of header fetches to need for a skeleton assembly
 	MaxBodyFetch    = 128 // Amount of block bodies to be fetched per retrieval request
 	MaxReceiptFetch = 256 // Amount of transaction receipts to allow fetching per request
@@ -988,10 +988,18 @@ func (d *Downloader) fetchHeaders(p *peerConnection, from uint64, pivot uint64) 
 	defer p.log.Debug("Header download terminated")
 
 	// Create a timeout timer, and the associated header fetcher
-	skeleton := true            // Skeleton assembly phase or finishing up
-	request := time.Now()       // time of the last skeleton fetch request
-	timeout := time.NewTimer(0) // timer to dump a non-responsive active peer
-	<-timeout.C                 // timeout channel should be initially empty
+	//
+	// Skeleton mode requires at least 2 peers: the leader (p) supplies the
+	// evenly-spaced skeleton headers and other idle peers fill the gaps.  With
+	// only 1–2 peers the fill phase frequently finds no idle fill workers once
+	// the leader has delivered the skeleton, causing an errPeersUnavailable
+	// that erroneously blames the leader for an invalid chain.  Fall back to
+	// sequential (non-skeleton) fetching when the peer count is too small to
+	// support concurrent fill workers; sequential is slower but never stalls.
+	skeleton := d.peers.Len() > 2 // Skeleton assembly phase or finishing up
+	request := time.Now()         // time of the last skeleton fetch request
+	timeout := time.NewTimer(0)   // timer to dump a non-responsive active peer
+	<-timeout.C                   // timeout channel should be initially empty
 	defer timeout.Stop()
 
 	var ttl time.Duration

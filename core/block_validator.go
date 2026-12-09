@@ -96,6 +96,16 @@ func (v *BlockValidator) ValidateBody(block *types.Block) error {
 		}
 		return consensus.ErrPrunedAncestor
 	}
+	// Verify the hybrid PQ seal for chain 5051 blocks in a hybrid epoch.
+	// This runs after the gap block is already imported, so the keys are available.
+	type pqSealer interface {
+		VerifyPQSeal(consensus.ChainReader, *types.Header) error
+	}
+	if pq, ok := v.engine.(pqSealer); ok {
+		if err := pq.VerifyPQSeal(v.bc, header); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

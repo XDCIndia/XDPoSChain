@@ -109,6 +109,7 @@ var (
 		utils.MinerGasLimitFlag,
 		utils.NATFlag,
 		utils.NoDiscoverFlag,
+		utils.RLPxPQFlag,
 		//utils.DiscoveryV5Flag,
 		//utils.NetrestrictFlag,
 		utils.NodeKeyFileFlag,

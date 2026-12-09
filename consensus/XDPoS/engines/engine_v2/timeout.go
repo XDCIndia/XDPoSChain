@@ -183,17 +183,6 @@ func (x *XDPoS_v2) verifyTC(chain consensus.ChainReader, timeoutCert *types.Time
 		Round:     timeoutCert.Round,
 		GapNumber: timeoutCert.GapNumber,
 	})
-	signatures, duplicates, err := RecoverUniqueSigners(signedTimeoutObj, timeoutCert.Signatures)
-	if err != nil {
-		log.Error("[verifyTC] Error while getting unique signatures", "tcRound", timeoutCert.Round, "tcGapNumber", timeoutCert.GapNumber, "tcSignLen", len(timeoutCert.Signatures), "error", err)
-		return err
-	}
-
-	if len(duplicates) != 0 {
-		for _, d := range duplicates {
-			log.Warn("[verifyQC] duplicated signature in QC", "duplicate", common.Bytes2Hex(d))
-		}
-	}
 
 	epochInfo, err := x.getTCEpochInfo(chain, timeoutCert.Round)
 	if err != nil {
@@ -201,40 +190,78 @@ func (x *XDPoS_v2) verifyTC(chain consensus.ChainReader, timeoutCert *types.Time
 	}
 
 	certThreshold := x.config.V2.Config(uint64(timeoutCert.Round)).CertThreshold
+
+	// In a hybrid PQ epoch the signatures are 3,374-byte hybrid seals signed
+	// over keccak256(hybridMessage("xone/timeout-v2", …)).
+	var signatures []types.Signature
+	pqIndex, hybrid := x.pqGapEpoch(timeoutCert.GapNumber)
+	if hybrid {
+		keys, kerr := x.pqKeysAt(chain, timeoutCert.GapNumber, pqIndex, pqRoleTimeout)
+		if kerr != nil {
+			return fmt.Errorf("%w: %v", utils.ErrInvalidTCSignatures, kerr)
+		}
+		sigs, signers, herr := hybridCertSigners("timeout", timeoutCert.Signatures, signedTimeoutObj, x.timeoutMessage(timeoutCert.Round, timeoutCert.GapNumber), keys)
+		if herr != nil {
+			log.Error("[verifyTC] hybridCertSigners error", "tcRound", timeoutCert.Round, "error", herr)
+			return fmt.Errorf("%w: %v", utils.ErrInvalidTCSignatures, herr)
+		}
+		for i, s := range signers {
+			for _, mn := range epochInfo.Masternodes {
+				if mn == s {
+					signatures = append(signatures, sigs[i])
+					break
+				}
+			}
+		}
+	} else {
+		var duplicates []types.Signature
+		signatures, duplicates, err = RecoverUniqueSigners(signedTimeoutObj, timeoutCert.Signatures)
+		if err != nil {
+			log.Error("[verifyTC] Error while getting unique signatures", "tcRound", timeoutCert.Round, "tcGapNumber", timeoutCert.GapNumber, "tcSignLen", len(timeoutCert.Signatures), "error", err)
+			return err
+		}
+		if len(duplicates) != 0 {
+			for _, d := range duplicates {
+				log.Warn("[verifyTC] duplicated signature in TC", "duplicate", common.Bytes2Hex(d))
+			}
+		}
+	}
+
 	if float64(len(signatures)) < float64(epochInfo.MasternodesLen)*certThreshold {
 		log.Warn("[verifyTC] Invalid TC Signature is less or empty", "tcRound", timeoutCert.Round, "tcGapNumber", timeoutCert.GapNumber, "tcSignLen", len(timeoutCert.Signatures), "certThreshold", float64(epochInfo.MasternodesLen)*certThreshold)
 		return utils.ErrInvalidTCSignatures
 	}
 
 	var wg sync.WaitGroup
-	wg.Add(len(signatures))
-
 	var mutex sync.Mutex
 	var haveError error
 
-	for _, signature := range signatures {
-		go func(sig types.Signature) {
-			defer wg.Done()
-			verified, _, err := x.verifyMsgSignature(signedTimeoutObj, sig, epochInfo.Masternodes)
-			if err != nil || !verified {
-				log.Error("[verifyTC] Error or verification failure", "signature", sig, "error", err)
-				mutex.Lock() // Lock before accessing haveError
-				if haveError == nil {
-					if err != nil {
-						log.Error("[verifyTC] Error while verfying TC message signatures", "tcRound", timeoutCert.Round, "tcGapNumber", timeoutCert.GapNumber, "tcSignLen", len(signatures), "error", err)
-						haveError = fmt.Errorf("error while verifying TC message signatures, %s", err)
-					} else {
-						log.Warn("[verifyTC] Signature not verified doing TC verification", "tcRound", timeoutCert.Round, "tcGapNumber", timeoutCert.GapNumber, "tcSignLen", len(signatures))
-						haveError = errors.New("fail to verify TC due to signature mis-match")
+	if !hybrid {
+		wg.Add(len(signatures))
+		for _, signature := range signatures {
+			go func(sig types.Signature) {
+				defer wg.Done()
+				verified, _, err := x.verifyMsgSignature(signedTimeoutObj, sig, epochInfo.Masternodes)
+				if err != nil || !verified {
+					log.Error("[verifyTC] Error or verification failure", "signature", sig, "error", err)
+					mutex.Lock()
+					if haveError == nil {
+						if err != nil {
+							log.Error("[verifyTC] Error while verfying TC message signatures", "tcRound", timeoutCert.Round, "tcGapNumber", timeoutCert.GapNumber, "tcSignLen", len(signatures), "error", err)
+							haveError = fmt.Errorf("error while verifying TC message signatures, %s", err)
+						} else {
+							log.Warn("[verifyTC] Signature not verified doing TC verification", "tcRound", timeoutCert.Round, "tcGapNumber", timeoutCert.GapNumber, "tcSignLen", len(signatures))
+							haveError = errors.New("fail to verify TC due to signature mis-match")
+						}
 					}
+					mutex.Unlock()
 				}
-				mutex.Unlock() // Unlock after modifying haveError
-			}
-		}(signature)
-	}
-	wg.Wait()
-	if haveError != nil {
-		return haveError
+			}(signature)
+		}
+		wg.Wait()
+		if haveError != nil {
+			return haveError
+		}
 	}
 	return nil
 }

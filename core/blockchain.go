@@ -2151,6 +2151,13 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 		snap = derived
 	}
 
+	// Store ML-DSA-65 role keys for the next hybrid epoch at the gap block of
+	// that epoch; must run before state.Commit, because the state is unusable
+	// after the commit.
+	if eng, ok := bc.Engine().(*XDPoS.XDPoS); ok && bc.isGapBlock(block) {
+		eng.StorePQSealKeys(block.Header(), state)
+	}
+
 	// Irrelevant of the canonical status, write the block itself to the database.
 	//
 	// Note all the components of block(td, hash->number map, header, body, receipts)

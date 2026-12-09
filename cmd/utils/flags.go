@@ -64,6 +64,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/p2p/enode"
 	"github.com/XinFinOrg/XDPoSChain/p2p/nat"
 	"github.com/XinFinOrg/XDPoSChain/p2p/netutil"
+	"github.com/XinFinOrg/XDPoSChain/p2p/rlpx"
 	"github.com/XinFinOrg/XDPoSChain/params"
 	"github.com/XinFinOrg/XDPoSChain/rpc"
 	pcsclite "github.com/gballet/go-libpcsclite"
@@ -698,6 +699,12 @@ var (
 		Usage:    "Disables the peer discovery mechanism (manual peer addition)",
 		Category: flags.NetworkingCategory,
 	}
+	RLPxPQFlag = &cli.StringFlag{
+		Name:     "rlpx.pq",
+		Usage:    "BEP-708 v5 hybrid PQ handshake mode: off, compat, on, strict",
+		Value:    "off",
+		Category: flags.NetworkingCategory,
+	}
 	DiscoveryV5Flag = &cli.BoolFlag{
 		Name:     "discovery-v5",
 		Aliases:  []string{"discv5"},
@@ -1323,6 +1330,14 @@ func SetP2PConfig(ctx *cli.Context, cfg *p2p.Config) {
 	}
 	if ctx.IsSet(NoDiscoverFlag.Name) {
 		cfg.NoDiscovery = ctx.Bool(NoDiscoverFlag.Name)
+	}
+
+	if ctx.IsSet(RLPxPQFlag.Name) {
+		mode, err := rlpx.ParsePQMode(ctx.String(RLPxPQFlag.Name))
+		if err != nil {
+			Fatalf("Option %q: %v", RLPxPQFlag.Name, err)
+		}
+		cfg.RLPxPQMode = mode
 	}
 
 	flags.CheckExclusive(ctx, DiscoveryV5Flag, NoDiscoverFlag)

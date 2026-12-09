@@ -39,6 +39,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/p2p/enr"
 	"github.com/XinFinOrg/XDPoSChain/p2p/nat"
 	"github.com/XinFinOrg/XDPoSChain/p2p/netutil"
+	"github.com/XinFinOrg/XDPoSChain/p2p/rlpx"
 )
 
 const (
@@ -164,6 +165,10 @@ type Config struct {
 
 	// Logger is a custom logger to use with the p2p.Server.
 	Logger log.Logger `toml:",omitempty"`
+
+	// RLPxPQMode selects the BEP-708 v5 hybrid post-quantum handshake mode.
+	// Defaults to PQOff (v4 only). Use PQStrict for QNet 5051.
+	RLPxPQMode rlpx.PQMode `toml:",omitempty"`
 
 	clock mclock.Clock
 }
@@ -473,7 +478,14 @@ func (srv *Server) Start() (err error) {
 		return errors.New("Server.PrivateKey must be set to a non-nil key")
 	}
 	if srv.newTransport == nil {
-		srv.newTransport = newRLPX
+		pqMode := srv.Config.RLPxPQMode
+		srv.newTransport = func(conn net.Conn, dialDest *ecdsa.PublicKey) transport {
+			t := &rlpxTransport{conn: rlpx.NewConn(conn, dialDest)}
+			if pqMode != rlpx.PQOff {
+				t.conn.SetPQMode(pqMode, false)
+			}
+			return t
+		}
 	}
 	if srv.listenFunc == nil {
 		srv.listenFunc = net.Listen

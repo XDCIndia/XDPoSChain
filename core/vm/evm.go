@@ -118,6 +118,13 @@ type EVM struct {
 	// applied in opCall*.
 	callGasTemp uint64
 
+	// StateGasAccumulator tracks the cumulative state gas charged during this
+	// transaction (Amsterdam EIP-8037/8038).  Amsterdam gas cost functions
+	// increment this whenever they charge state gas (new account or new storage
+	// slot creation).  It is reset to zero at the start of every transaction in
+	// state_transition.go so callers must read it before the next ApplyMessage.
+	StateGasAccumulator uint64
+
 	// precompiles holds the precompiled contracts for the current epoch
 	precompiles map[common.Address]PrecompiledContract
 
@@ -256,6 +263,11 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 		evm.StateDB.CreateAccount(addr)
 	}
 	evm.Context.Transfer(evm.StateDB, caller, addr, value)
+	// Amsterdam EIP-7708: emit a synthetic ERC-20 Transfer log for every
+	// non-trivial native transfer so indexers see it without tracing.
+	if evm.chainRules.IsAmsterdam && !value.IsZero() && caller != addr {
+		evm.StateDB.AddLog(types.EthTransferLog(caller, addr, value.ToBig()))
+	}
 
 	if isPrecompile {
 		ret, gas, err = RunPrecompiledContract(evm, p, input, gas, evm.Config.Tracer)

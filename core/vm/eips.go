@@ -369,3 +369,27 @@ func enable7702(jt *JumpTable) {
 	jt[STATICCALL].dynamicGas = gasStaticCallEIP7702
 	jt[DELEGATECALL].dynamicGas = gasDelegateCallEIP7702
 }
+
+// enable8037_8038 applies EIP-8037 (state gas metering) and EIP-8038 (state access
+// repricing) for Amsterdam.  It replaces the SSTORE dynamic gas with the Amsterdam
+// model that tracks execution gas and state gas separately via
+// EVM.StateGasAccumulator, and updates the account/storage access costs.
+func enable8037_8038(jt *JumpTable) {
+	// SSTORE: Amsterdam pricing with state gas component.
+	jt[SSTORE].dynamicGas = gasSStoreAmsterdam
+
+	// Account access repricing (EIP-8038): cold account cost rises 2600→3000.
+	// constantGas is still the warm cost (100); the dynamic portion adds the
+	// cold penalty if the address is not in the access list.
+	// The penalty delta changes from 2500 (EIP-2929) to 2900 (Amsterdam).
+	jt[CALL].constantGas = params.WarmAccountAccessAmsterdam
+	jt[CALLCODE].constantGas = params.WarmAccountAccessAmsterdam
+	jt[STATICCALL].constantGas = params.WarmAccountAccessAmsterdam
+	jt[DELEGATECALL].constantGas = params.WarmAccountAccessAmsterdam
+	jt[EXTCODESIZE].constantGas = params.WarmAccountAccessAmsterdam
+	jt[EXTCODECOPY].constantGas = params.WarmAccountAccessAmsterdam
+	jt[EXTCODEHASH].constantGas = params.WarmAccountAccessAmsterdam
+	jt[BALANCE].constantGas = params.WarmAccountAccessAmsterdam
+
+	// SLOAD warm cost stays at 100 (WarmStorageAccessAmsterdam == WarmStorageReadCostEIP2929).
+}

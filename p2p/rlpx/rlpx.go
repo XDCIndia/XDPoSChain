@@ -21,9 +21,11 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mlkem"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -52,7 +54,21 @@ type Conn struct {
 	conn      net.Conn
 	handshake *handshakeState
 	snappy    bool
+
+	// BEP-708 v5 (hybrid) handshake setting and result.
+	pqMode    PQMode
+	pqPeerKex bool
+	pq        bool
 }
+
+// SetPQMode sets the BEP-708 v5 handshake mode. peerPQKex says that the dial
+// destination's ENR has pqkex >= 1. Must be called before Handshake.
+func (c *Conn) SetPQMode(mode PQMode, peerPQKex bool) {
+	c.pqMode, c.pqPeerKex = mode, peerPQKex
+}
+
+// PQ reports whether the handshake ended as a v5 (hybrid) session.
+func (c *Conn) PQ() bool { return c.pq }
 
 type handshakeState struct {
 	enc cipher.Stream
@@ -257,16 +273,18 @@ func (c *Conn) Handshake(prv *ecdsa.PrivateKey) (*ecdsa.PublicKey, error) {
 	var (
 		sec Secrets
 		err error
+		h   = &encHandshake{pqMode: c.pqMode, pqPeerKex: c.pqPeerKex}
 	)
 	if c.dialDest != nil {
-		sec, err = initiatorEncHandshake(c.conn, prv, c.dialDest)
+		sec, err = h.runInitiator(c.conn, prv, c.dialDest)
 	} else {
-		sec, err = receiverEncHandshake(c.conn, prv)
+		sec, err = h.runRecipient(c.conn, prv)
 	}
 	if err != nil {
 		return nil, err
 	}
 	c.InitWithSecrets(sec)
+	c.pq = h.pqZ != nil
 	return sec.remote, err
 }
 
@@ -345,6 +363,14 @@ type encHandshake struct {
 	initNonce, respNonce []byte            // nonce
 	randomPrivKey        *ecies.PrivateKey // ecdhe-random
 	remoteRandomPub      *ecies.PublicKey  // ecdhe-random-pubk
+
+	// BEP-708 v5. All of it stays unset in mode off; v4 bytes are then unchanged.
+	pqMode    PQMode
+	pqPeerKex bool
+	pqDK      *mlkem.DecapsulationKey768 // initiator: the offered share
+	pqX       *ecdh.PrivateKey
+	pqResp    []byte // recipient: kem-resp-share to send
+	pqZ, pqZX []byte // ML-KEM and X25519 shared secrets of a v5 session
 }
 
 // RLPx v4 handshake auth (defined in EIP-8).
@@ -370,19 +396,20 @@ type authRespV4 struct {
 	Rest []rlp.RawValue `rlp:"tail"`
 }
 
-// receiverEncHandshake negotiates a session token on conn.
-// it should be called on the listening side of the connection.
-//
-// prv is the local client's private key.
-func receiverEncHandshake(conn io.ReadWriter, prv *ecdsa.PrivateKey) (s Secrets, err error) {
+// runRecipient is the PQ-aware receiver handshake.
+func (h *encHandshake) runRecipient(conn io.ReadWriter, prv *ecdsa.PrivateKey) (s Secrets, err error) {
 	authMsg := new(authMsgV4)
 	authPacket, err := readHandshakeMsg(authMsg, encAuthMsgLen, prv, conn)
 	if err != nil {
 		return s, err
 	}
-	h := new(encHandshake)
 	if err := h.handleAuthMsg(authMsg, prv); err != nil {
 		return s, err
+	}
+	if h.pqMode != PQOff {
+		if err := h.pqHandleAuth(authMsg); err != nil {
+			return s, err
+		}
 	}
 
 	authRespMsg, err := h.makeAuthResp()
@@ -402,6 +429,15 @@ func receiverEncHandshake(conn io.ReadWriter, prv *ecdsa.PrivateKey) (s Secrets,
 		return s, err
 	}
 	return h.secrets(authPacket, authRespPacket)
+}
+
+// receiverEncHandshake negotiates a session token on conn.
+// it should be called on the listening side of the connection.
+//
+// prv is the local client's private key.
+func receiverEncHandshake(conn io.ReadWriter, prv *ecdsa.PrivateKey) (s Secrets, err error) {
+	h := new(encHandshake)
+	return h.runRecipient(conn, prv)
 }
 
 func (h *encHandshake) handleAuthMsg(msg *authMsgV4, prv *ecdsa.PrivateKey) error {
@@ -452,6 +488,15 @@ func (h *encHandshake) secrets(auth, authResp []byte) (Secrets, error) {
 		AES:    aesSecret,
 		MAC:    crypto.Keccak256(ecdheSecret, aesSecret),
 	}
+	if h.pqZ != nil {
+		// BEP-708 v5: both secrets come from the hybrid key schedule; the rest is v4.
+		s.AES, s.MAC, err = pqKeys(h.pqZ, h.pqZX, ecdheSecret, h.initNonce, h.respNonce, auth, authResp)
+		clear(h.pqZ)
+		clear(h.pqZX)
+		if err != nil {
+			return Secrets{}, err
+		}
+	}
 
 	// setup sha3 instances for the MACs
 	mac1 := sha3.NewLegacyKeccak256()
@@ -475,15 +520,18 @@ func (h *encHandshake) staticSharedSecret(prv *ecdsa.PrivateKey) ([]byte, error)
 	return ecies.ImportECDSA(prv).GenerateShared(h.remote, sskLen, sskLen)
 }
 
-// initiatorEncHandshake negotiates a session token on conn.
-// it should be called on the dialing side of the connection.
-//
-// prv is the local client's private key.
-func initiatorEncHandshake(conn io.ReadWriter, prv *ecdsa.PrivateKey, remote *ecdsa.PublicKey) (s Secrets, err error) {
-	h := &encHandshake{initiator: true, remote: ecies.ImportECDSAPublic(remote)}
+// runInitiator is the PQ-aware initiator handshake.
+func (h *encHandshake) runInitiator(conn io.ReadWriter, prv *ecdsa.PrivateKey, remote *ecdsa.PublicKey) (s Secrets, err error) {
+	h.initiator = true
+	h.remote = ecies.ImportECDSAPublic(remote)
 	authMsg, err := h.makeAuthMsg(prv)
 	if err != nil {
 		return s, err
+	}
+	if h.pqMode.offersV5(h.pqPeerKex) {
+		if err := h.pqOffer(authMsg); err != nil {
+			return s, err
+		}
 	}
 	authPacket, err := sealEIP8(authMsg, h)
 	if err != nil {
@@ -502,7 +550,21 @@ func initiatorEncHandshake(conn io.ReadWriter, prv *ecdsa.PrivateKey, remote *ec
 	if err := h.handleAuthResp(authRespMsg); err != nil {
 		return s, err
 	}
+	if h.pqMode != PQOff {
+		if err := h.pqHandleAck(authRespMsg); err != nil {
+			return s, err
+		}
+	}
 	return h.secrets(authPacket, authRespPacket)
+}
+
+// initiatorEncHandshake negotiates a session token on conn.
+// it should be called on the dialing side of the connection.
+//
+// prv is the local client's private key.
+func initiatorEncHandshake(conn io.ReadWriter, prv *ecdsa.PrivateKey, remote *ecdsa.PublicKey) (s Secrets, err error) {
+	h := new(encHandshake)
+	return h.runInitiator(conn, prv, remote)
 }
 
 // makeAuthMsg creates the initiator handshake message.
@@ -555,6 +617,10 @@ func (h *encHandshake) makeAuthResp() (msg *authRespV4, err error) {
 	copy(msg.Nonce[:], h.respNonce)
 	copy(msg.RandomPubkey[:], exportPubkey(&h.randomPrivKey.PublicKey))
 	msg.Version = 4
+	if h.pqResp != nil {
+		msg.Version = pqVersion
+		msg.Rest = pqRest(h.pqResp)
+	}
 	return msg, nil
 }
 

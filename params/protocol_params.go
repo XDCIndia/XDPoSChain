@@ -127,6 +127,36 @@ const (
 	ColdSloadCostEIP2929         = uint64(2100) // COLD_SLOAD_COST
 	WarmStorageReadCostEIP2929   = uint64(100)  // WARM_STORAGE_READ_COST
 
+	// EIP-8037 / EIP-8038 (Amsterdam) state gas and access repricing.
+	// References: https://eips.ethereum.org/EIPS/eip-8037
+	//             https://eips.ethereum.org/EIPS/eip-8038
+
+	// Account trie sizing.
+	AccountCreationSize uint64 = 120  // bytes for a fresh account in the state trie
+	CostPerStateByte    uint64 = 1530 // gas per state-trie byte
+
+	// Storage slot trie sizing.
+	StorageCreationSize uint64 = 64 // bytes for a new storage slot in the state trie
+
+	// Account access repricing (EIP-8038).
+	ColdAccountAccessAmsterdam         uint64 = 3000  // COLD_ACCOUNT_ACCESS: cold touch of an account
+	WarmAccountAccessAmsterdam         uint64 = 100   // WARM_ACCESS: warm touch of an account
+	AccountWriteAmsterdam              uint64 = 9000  // ACCOUNT_WRITE: surcharge for first-time write to an account
+	CallValueTransferAmsterdam         uint64 = 11300 // CALL_VALUE = ACCOUNT_WRITE + CallStipend (2300)
+	CreateAccessAmsterdam              uint64 = 12000 // CREATE_ACCESS = ACCOUNT_WRITE + COLD_ACCOUNT_ACCESS
+	TxAccessListAddressGasAmsterdam    uint64 = 2900  // ACCESS_LIST_ADDRESS_COST
+	TxAccessListStorageKeyGasAmsterdam uint64 = 2000  // ACCESS_LIST_STORAGE_KEY_COST
+
+	// EIP-2780 intrinsic gas costs (Amsterdam).
+	TxBaseCost2780  uint64 = 12000 // sender account access + write + block inclusion
+	TxValueCost2780 uint64 = 6000  // cost of the balance write to the recipient
+
+	// Storage access repricing (EIP-8038).
+	ColdStorageAccessAmsterdam    uint64 = 2100  // COLD_STORAGE_ACCESS: cold touch of a storage slot
+	WarmStorageAccessAmsterdam    uint64 = 100   // WARM_STORAGE_ACCESS: warm touch of a storage slot
+	StorageWriteAmsterdam         uint64 = 10000 // STORAGE_WRITE: surcharge for first-time write to a storage slot
+	StorageClearRefundAmsterdam   uint64 = 11616 // STORAGE_CLEAR_REFUND: refund for clearing a storage slot
+
 	// In EIP-2200: SstoreResetGas was 5000.
 	// In EIP-2929: SstoreResetGas was changed to '5000 - COLD_SLOAD_COST'.
 	// In EIP-3529: SSTORE_CLEARS_SCHEDULE is defined as SSTORE_RESET_GAS + ACCESS_LIST_STORAGE_KEY_COST
@@ -209,7 +239,18 @@ var (
 	// SystemAddress is where the system-transaction is sent from as per EIP-2935
 	SystemAddress = common.HexToAddress("0xfffffffffffffffffffffffffffffffffffffffe")
 
+	// EthTransferLogEvent is the ERC-20 Transfer(address,address,uint256) event topic,
+	// used by EIP-7708 (Amsterdam) to emit synthetic Transfer logs for every native
+	// XDC value transfer.  Keccak256("Transfer(address,address,uint256)").
+	EthTransferLogEvent = common.HexToHash("0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef")
+
 	// EIP-2935 - Serve historical block hashes from state
 	HistoryStorageAddress = common.HexToAddress("0x0000F90827F1C53a10cb7A02335B175320002935")
 	HistoryStorageCode    = common.FromHex("3373fffffffffffffffffffffffffffffffffffffffe14604657602036036042575f35600143038111604257611fff81430311604257611fff9006545f5260205ff35b5f5ffd5b5f35611fff60014303065500")
+
+	// EIP-7997 - Deterministic deployment factory (keyless CREATE2 factory).
+	// Installed at the Amsterdam block by ApplyEIP7997HardFork.
+	// Code hash: 0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989
+	DeterministicFactoryAddress = common.HexToAddress("0x4e59b44847b379578588920cA78FbF26c0B4956C")
+	DeterministicFactoryCode    = common.FromHex("0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3")
 )

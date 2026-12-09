@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/XinFinOrg/XDPoSChain/accounts"
@@ -33,8 +34,10 @@ import (
 )
 
 type XDPoS_v2 struct {
-	config       *params.XDPoSConfig // Consensus engine configuration parameters
-	db           ethdb.Database      // Database to store and retrieve snapshot checkpoints
+	config       *params.XDPoSConfig  // Consensus engine configuration parameters
+	chainConfig  *params.ChainConfig  // Full chain config (fork rows, PQ blocks)
+	db           ethdb.Database       // Database to store and retrieve snapshot checkpoints
+	genesis      atomic.Pointer[common.Hash] // Block-0 hash, cached after first read
 	isInitilised bool                // status of v2 variables
 	whosTurn     common.Address      // Record waiting for who to mine
 
@@ -108,6 +111,7 @@ func New(chainConfig *params.ChainConfig, db ethdb.Database, minePeriodCh chan i
 	votePool := utils.NewPool()
 	engine := &XDPoS_v2{
 		config:       config,
+		chainConfig:  chainConfig,
 		db:           db,
 		isInitilised: false,
 
@@ -511,7 +515,7 @@ func (x *XDPoS_v2) Authorize(signer common.Address, signFn clique.SignerFn) {
 }
 
 func (x *XDPoS_v2) Author(header *types.Header) (common.Address, error) {
-	return ecrecover(header, x.signatures)
+	return x.ecrecoverWith(header)
 }
 
 // Seal implements consensus.Engine, attempting to create a sealed block using
@@ -757,10 +761,13 @@ func (x *XDPoS_v2) VerifyVoteMessage(chain consensus.ChainReader, vote *types.Vo
 		log.Error("[VerifyVoteMessage] fail to get snapshot for a vote message", "blockNum", vote.ProposedBlockInfo.Number, "blockHash", vote.ProposedBlockInfo.Hash, "voteHash", vote.Hash(), "error", err.Error())
 		return false, err
 	}
-	verified, signer, err := x.verifyMsgSignature(types.VoteSigHash(&types.VoteForSign{
+	voteDigest := types.VoteSigHash(&types.VoteForSign{
 		ProposedBlockInfo: vote.ProposedBlockInfo,
 		GapNumber:         vote.GapNumber,
-	}), vote.Signature, snapshot.NextEpochCandidates)
+	})
+	verified, signer, err := x.verifyRoleSignature(chain, pqRoleVote, vote.GapNumber, voteDigest,
+		func() []byte { return x.voteMessage(vote.ProposedBlockInfo, vote.GapNumber) },
+		vote.Signature, snapshot.NextEpochCandidates)
 	if err != nil {
 		for i, mn := range snapshot.NextEpochCandidates {
 			log.Warn("[VerifyVoteMessage] Master node list item", "index", i, "Master node", mn.Hex())
@@ -807,10 +814,13 @@ func (x *XDPoS_v2) VerifyTimeoutMessage(chain consensus.ChainReader, timeoutMsg 
 		return false, errors.New("empty master node lists from snapshot")
 	}
 
-	verified, signer, err := x.verifyMsgSignature(types.TimeoutSigHash(&types.TimeoutForSign{
+	timeoutDigest := types.TimeoutSigHash(&types.TimeoutForSign{
 		Round:     timeoutMsg.Round,
 		GapNumber: timeoutMsg.GapNumber,
-	}), timeoutMsg.Signature, snap.NextEpochCandidates)
+	})
+	verified, signer, err := x.verifyRoleSignature(chain, pqRoleTimeout, timeoutMsg.GapNumber, timeoutDigest,
+		func() []byte { return x.timeoutMessage(timeoutMsg.Round, timeoutMsg.GapNumber) },
+		timeoutMsg.Signature, snap.NextEpochCandidates)
 
 	if err != nil {
 		log.Warn("[VerifyTimeoutMessage] cannot verify timeout signature", "err", err)
@@ -945,20 +955,33 @@ func (x *XDPoS_v2) verifyQC(blockChainReader consensus.ChainReader, quorumCert *
 		GapNumber:         quorumCert.GapNumber,
 	})
 
-	signatures, duplicates, err := RecoverUniqueSigners(signedVoteObj, quorumCert.Signatures)
-	if err != nil {
-		log.Error("[verifyQC] Error while getting unique signatures from QC", "qcBlockNum", quorumCert.ProposedBlockInfo.Number, "qcRound", quorumCert.ProposedBlockInfo.Round, "qcBlockHash", quorumCert.ProposedBlockInfo.Hash, "qcSignLen", len(quorumCert.Signatures), "error", err)
-		return err
-	}
+	qcRound := quorumCert.ProposedBlockInfo.Round
+	certThreshold := x.config.V2.Config(uint64(qcRound)).CertThreshold
 
-	if len(duplicates) != 0 {
-		for _, d := range duplicates {
-			log.Warn("[verifyQC] duplicated signature in QC", "duplicate", common.Bytes2Hex(d))
+	// In a hybrid PQ epoch the signatures are 3,374-byte hybrid seals; use
+	// hybridQCSigners (ECDSA halves only on import — ML-DSA checked by VerifyPQSeal).
+	var signatures []types.Signature
+	gap, epochIdx, hybrid := x.pqCertEpoch(epochInfo)
+	if hybrid {
+		signatures, err = x.hybridQCSigners(blockChainReader, quorumCert, gap, epochIdx, epochInfo.Masternodes, false)
+		if err != nil {
+			log.Error("[verifyQC] hybridQCSigners error", "qcBlockNum", quorumCert.ProposedBlockInfo.Number, "error", err)
+			return err
+		}
+	} else {
+		var duplicates []types.Signature
+		signatures, duplicates, err = RecoverUniqueSigners(signedVoteObj, quorumCert.Signatures)
+		if err != nil {
+			log.Error("[verifyQC] Error while getting unique signatures from QC", "qcBlockNum", quorumCert.ProposedBlockInfo.Number, "qcRound", quorumCert.ProposedBlockInfo.Round, "qcBlockHash", quorumCert.ProposedBlockInfo.Hash, "qcSignLen", len(quorumCert.Signatures), "error", err)
+			return err
+		}
+		if len(duplicates) != 0 {
+			for _, d := range duplicates {
+				log.Warn("[verifyQC] duplicated signature in QC", "duplicate", common.Bytes2Hex(d))
+			}
 		}
 	}
 
-	qcRound := quorumCert.ProposedBlockInfo.Round
-	certThreshold := x.config.V2.Config(uint64(qcRound)).CertThreshold
 	if (qcRound > 0) && (signatures == nil || float64(len(signatures)) < float64(epochInfo.MasternodesLen)*certThreshold) {
 		//First V2 Block QC, QC Signatures is initial nil
 		log.Warn("[verifyHeader] Invalid QC Signature is nil or less then config", "QCNumber", quorumCert.ProposedBlockInfo.Number, "LenSignatures", len(signatures), "CertThreshold", float64(epochInfo.MasternodesLen)*certThreshold)
@@ -966,29 +989,35 @@ func (x *XDPoS_v2) verifyQC(blockChainReader consensus.ChainReader, quorumCert *
 	}
 	start := time.Now()
 
-	eg, ctx := errgroup.WithContext(context.Background())
+	// Classical-epoch per-signature masternode membership check; hybrid epochs are
+	// already checked inside hybridQCSigners.
+	var eg *errgroup.Group
+	var ctx context.Context
+	eg, ctx = errgroup.WithContext(context.Background())
 	eg.SetLimit(runtime.NumCPU())
-	for _, sig := range signatures {
-		eg.Go(func() error {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
-				verified, _, err := x.verifyMsgSignature(types.VoteSigHash(&types.VoteForSign{
-					ProposedBlockInfo: quorumCert.ProposedBlockInfo,
-					GapNumber:         quorumCert.GapNumber,
-				}), sig, epochInfo.Masternodes)
-				if err != nil {
-					log.Error("[verifyQC] Error while verfying QC message signatures", "Error", err)
-					return errors.New("error while verfying QC message signatures")
+	if !hybrid {
+		for _, sig := range signatures {
+			eg.Go(func() error {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				default:
+					verified, _, err := x.verifyMsgSignature(types.VoteSigHash(&types.VoteForSign{
+						ProposedBlockInfo: quorumCert.ProposedBlockInfo,
+						GapNumber:         quorumCert.GapNumber,
+					}), sig, epochInfo.Masternodes)
+					if err != nil {
+						log.Error("[verifyQC] Error while verfying QC message signatures", "Error", err)
+						return errors.New("error while verfying QC message signatures")
+					}
+					if !verified {
+						log.Warn("[verifyQC] Signature not verified doing QC verification", "QC", quorumCert)
+						return errors.New("fail to verify QC due to signature mis-match")
+					}
+					return nil
 				}
-				if !verified {
-					log.Warn("[verifyQC] Signature not verified doing QC verification", "QC", quorumCert)
-					return errors.New("fail to verify QC due to signature mis-match")
-				}
-				return nil
-			}
-		})
+			})
+		}
 	}
 	err = eg.Wait()
 

@@ -35,6 +35,7 @@ import (
 type ExecutionResult struct {
 	UsedGas    uint64 // Total used gas, refunded gas is deducted
 	MaxUsedGas uint64 // Maximum gas consumed during execution, excluding gas refunds.
+	StateGas   uint64 // Amsterdam EIP-8037: state gas charged (e.g. new account creation).
 	Err        error  // Any error encountered during the execution(listed in core/vm/errors.go)
 	ReturnData []byte // Returned data from evm(function result or data supplied with revert opcode)
 }
@@ -58,6 +59,67 @@ func (result *ExecutionResult) Revert() []byte {
 		return nil
 	}
 	return common.CopyBytes(result.ReturnData)
+}
+
+// intrinsicBaseGasEIP2780 computes the Amsterdam EIP-2780 intrinsic base gas.
+// The base covers sender account access + write, plus unconditional cold-access
+// for the recipient (or CREATE cost for contract creation), plus a value-transfer
+// charge when sending XDC to a different address.
+func intrinsicBaseGasEIP2780(from common.Address, to *common.Address, value *big.Int, isContractCreation bool) uint64 {
+	gas := params.TxBaseCost2780
+	isSelfTransfer := to != nil && *to == from
+	switch {
+	case isSelfTransfer:
+		// recipient = sender, already counted
+	case isContractCreation:
+		gas += params.CreateAccessAmsterdam
+	default:
+		gas += params.ColdAccountAccessAmsterdam
+	}
+	hasValue := value != nil && value.Sign() != 0
+	if hasValue && !isSelfTransfer && !isContractCreation {
+		gas += params.TxValueCost2780
+	}
+	return gas
+}
+
+// IntrinsicGasAmsterdam computes intrinsic gas for Amsterdam blocks (EIP-2780).
+// Unlike the pre-Amsterdam IntrinsicGas, the base cost depends on from/to/value.
+func IntrinsicGasAmsterdam(data []byte, accessList types.AccessList, authList []types.SetCodeAuthorization, from common.Address, to *common.Address, value *big.Int, isContractCreation, isEIP2028, isEIP3860 bool) (uint64, error) {
+	gas := intrinsicBaseGasEIP2780(from, to, value, isContractCreation)
+
+	dataLen := uint64(len(data))
+	if dataLen > 0 {
+		z := uint64(bytes.Count(data, []byte{0}))
+		nz := dataLen - z
+		nonZeroGas := params.TxDataNonZeroGasFrontier
+		if isEIP2028 {
+			nonZeroGas = params.TxDataNonZeroGasEIP2028
+		}
+		if (math.MaxUint64-gas)/nonZeroGas < nz {
+			return 0, ErrGasUintOverflow
+		}
+		gas += nz * nonZeroGas
+		if (math.MaxUint64-gas)/params.TxDataZeroGas < z {
+			return 0, ErrGasUintOverflow
+		}
+		gas += z * params.TxDataZeroGas
+		if isContractCreation && isEIP3860 {
+			lenWords := toWordSize(dataLen)
+			if (math.MaxUint64-gas)/params.InitCodeWordGas < lenWords {
+				return 0, ErrGasUintOverflow
+			}
+			gas += lenWords * params.InitCodeWordGas
+		}
+	}
+	if accessList != nil {
+		gas += uint64(len(accessList)) * params.TxAccessListAddressGasAmsterdam
+		gas += uint64(accessList.StorageKeys()) * params.TxAccessListStorageKeyGasAmsterdam
+	}
+	if authList != nil {
+		gas += uint64(len(authList)) * params.CallNewAccountGas
+	}
+	return gas, nil
 }
 
 // IntrinsicGas computes the 'intrinsic gas' for a message with the given data.
@@ -418,11 +480,22 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 		msg              = st.msg
 		contractCreation = msg.To == nil
 		floorDataGas     uint64
+		err              error
 	)
+
+	// Reset the EVM's state gas accumulator so each tx starts at zero.
+	st.evm.StateGasAccumulator = 0
 
 	// Check clauses 4-5, subtract intrinsic gas if everything is correct.
 	// XDC schedules the EIP-2028 calldata pricing with the Prague fork.
-	gas, err := IntrinsicGas(msg.Data, msg.AccessList, msg.SetCodeAuthorizations, contractCreation, rules.IsHomestead, rules.IsPrague, rules.IsEIP1559)
+	var gas uint64
+	if rules.IsAmsterdam {
+		// Amsterdam EIP-2780: intrinsic base gas depends on from/to/value.
+		gas, err = IntrinsicGasAmsterdam(msg.Data, msg.AccessList, msg.SetCodeAuthorizations,
+			msg.From, msg.To, msg.Value, contractCreation, rules.IsPrague, rules.IsEIP1559)
+	} else {
+		gas, err = IntrinsicGas(msg.Data, msg.AccessList, msg.SetCodeAuthorizations, contractCreation, rules.IsHomestead, rules.IsPrague, rules.IsEIP1559)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -466,34 +539,58 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 	st.state.Prepare(rules, msg.From, st.evm.Context.Coinbase, msg.To, vm.ActivePrecompiles(rules), msg.AccessList)
 
 	var (
-		ret   []byte
-		vmerr error // vm errors do not effect consensus and are therefore not assigned to err
+		ret          []byte
+		vmerr        error  // vm errors do not effect consensus and are therefore not assigned to err
+		stateGasUsed uint64 // Amsterdam EIP-8037: state gas for new account creation
 	)
 	if contractCreation {
 		ret, _, st.gasRemaining, vmerr = st.evm.Create(msg.From, msg.Data, st.gasRemaining, value)
 	} else {
-		// Increment the nonce for the next transaction
-		st.state.SetNonce(msg.From, st.state.GetNonce(msg.From)+1, tracing.NonceChangeEoACall)
-
-		// Apply EIP-7702 authorizations.
-		if msg.SetCodeAuthorizations != nil {
-			for _, auth := range msg.SetCodeAuthorizations {
-				// Note errors are ignored, we simply skip invalid authorizations here.
-				st.applyAuthorization(msg, &auth)
+		// Amsterdam (EIP-8037): charge state gas for new account creation via value
+		// transfer.  The state trie grows by AccountCreationSize bytes, priced at
+		// CostPerStateByte.  This is deducted from the execution gas budget so that
+		// receipt gasUsed automatically reflects the charge.
+		//
+		// If the tx doesn't have enough remaining gas to cover the state charge, it
+		// is treated as an out-of-gas execution failure (status=0, gasUsed=gasLimit),
+		// matching GP5 behaviour: the tx is included in the block but reverted.
+		if rules.IsAmsterdam && !value.IsZero() && st.state.Empty(*msg.To) {
+			stateGasUsed = params.AccountCreationSize * params.CostPerStateByte
+			if st.gasRemaining < stateGasUsed {
+				// OOG for state charge: consume all remaining gas, mark as failed.
+				// Failed account creation contributes 0 to the state gas dimension.
+				st.gasRemaining = 0
+				stateGasUsed = 0
+				vmerr = vm.ErrOutOfGas
+			} else {
+				st.gasRemaining -= stateGasUsed
 			}
 		}
 
-		// Perform convenience warming of sender's delegation target. Although the
-		// sender is already warmed in Prepare(..), it's possible a delegation to
-		// the account was deployed during this transaction. To handle correctly,
-		// simply wait until the final state of delegations is determined before
-		// performing the resolution and warming.
-		if addr, ok := types.ParseDelegation(st.state.GetCode(*msg.To)); ok {
-			st.state.AddAddressToAccessList(addr)
-		}
+		// Increment the nonce for the next transaction (always, even on OOG).
+		st.state.SetNonce(msg.From, st.state.GetNonce(msg.From)+1, tracing.NonceChangeEoACall)
 
-		// Execute the transaction's call.
-		ret, st.gasRemaining, vmerr = st.evm.Call(msg.From, st.to(), msg.Data, st.gasRemaining, value)
+		if vmerr == nil {
+			// Apply EIP-7702 authorizations.
+			if msg.SetCodeAuthorizations != nil {
+				for _, auth := range msg.SetCodeAuthorizations {
+					// Note errors are ignored, we simply skip invalid authorizations here.
+					st.applyAuthorization(msg, &auth)
+				}
+			}
+
+			// Perform convenience warming of sender's delegation target. Although the
+			// sender is already warmed in Prepare(..), it's possible a delegation to
+			// the account was deployed during this transaction. To handle correctly,
+			// simply wait until the final state of delegations is determined before
+			// performing the resolution and warming.
+			if addr, ok := types.ParseDelegation(st.state.GetCode(*msg.To)); ok {
+				st.state.AddAddressToAccessList(addr)
+			}
+
+			// Execute the transaction's call.
+			ret, st.gasRemaining, vmerr = st.evm.Call(msg.From, st.to(), msg.Data, st.gasRemaining, value)
+		}
 	}
 
 	// Record the gas used excluding gas refunds. This value represents the actual
@@ -542,9 +639,14 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 		}
 	}
 
+	// Combine top-level new-account state gas (from chargeCallRecipientEIP2780)
+	// with the EVM-accumulated state gas from SSTORE/CREATE opcode executions.
+	stateGasUsed += st.evm.StateGasAccumulator
+
 	return &ExecutionResult{
 		UsedGas:    st.gasUsed(),
 		MaxUsedGas: peakGasUsed,
+		StateGas:   stateGasUsed,
 		Err:        vmerr,
 		ReturnData: ret,
 	}, nil

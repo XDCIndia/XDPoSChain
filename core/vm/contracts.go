@@ -31,6 +31,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/crypto"
 	"github.com/XinFinOrg/XDPoSChain/crypto/blake2b"
 	"github.com/XinFinOrg/XDPoSChain/crypto/bn256"
+	"github.com/XinFinOrg/XDPoSChain/crypto/pqsig"
 	"github.com/XinFinOrg/XDPoSChain/crypto/secp256r1"
 	"github.com/XinFinOrg/XDPoSChain/params"
 	patched_big "github.com/ethereum/go-bigmodexpfix/src/math/big"
@@ -186,9 +187,101 @@ var PrecompiledContractsOsaka = PrecompiledContracts{
 	common.BytesToAddress([]byte{0x1, 0x00}): &p256Verify{},
 }
 
+// pqMLDSA65 is the ML-DSA-65 verify precompile at 0x0113.
+// Gas: 16,000 + 6 * ceil(len(msg)/32). Never reverts; returns 0x01 on valid, 0x00 otherwise.
+// docs/xdc/pq-5051-format.md section 5.
+type pqMLDSA65 struct{}
+
+func (p *pqMLDSA65) RequiredGas(input []byte) uint64 {
+	const pkSize = pqsig.MLDSA65PublicKeySize
+	const sigSize = pqsig.MLDSA65SignatureSize
+	msgLen := 0
+	if len(input) > pkSize+sigSize {
+		msgLen = len(input) - pkSize - sigSize
+	}
+	return 16000 + 6*uint64((msgLen+31)/32)
+}
+
+func (p *pqMLDSA65) Name() string { return "pq-mldsa65" }
+
+func (p *pqMLDSA65) Run(input []byte) ([]byte, error) {
+	const pkSize = pqsig.MLDSA65PublicKeySize
+	const sigSize = pqsig.MLDSA65SignatureSize
+	result := make([]byte, 32)
+	if len(input) >= pkSize+sigSize {
+		pk := input[:pkSize]
+		sig := input[pkSize : pkSize+sigSize]
+		msg := input[pkSize+sigSize:]
+		if pqsig.MLDSA65Verify(pk, sig, msg) {
+			result[31] = 1
+		}
+	}
+	return result, nil
+}
+
+// pqSLHDSA128s is the SLH-DSA-SHA2-128s verify precompile at 0x0115.
+// Gas: 60,000 + 6 * ceil(len(msg)/32). Never reverts; returns 0x01 on valid, 0x00 otherwise.
+// docs/xdc/pq-5051-format.md section 5.
+type pqSLHDSA128s struct{}
+
+func (p *pqSLHDSA128s) RequiredGas(input []byte) uint64 {
+	const pkSize = pqsig.SLHDSASHA2128sPublicKeySize
+	const sigSize = pqsig.SLHDSASHA2128sSignatureSize
+	msgLen := 0
+	if len(input) > pkSize+sigSize {
+		msgLen = len(input) - pkSize - sigSize
+	}
+	return 60000 + 6*uint64((msgLen+31)/32)
+}
+
+func (p *pqSLHDSA128s) Name() string { return "pq-slhdsa128s" }
+
+func (p *pqSLHDSA128s) Run(input []byte) ([]byte, error) {
+	const pkSize = pqsig.SLHDSASHA2128sPublicKeySize
+	const sigSize = pqsig.SLHDSASHA2128sSignatureSize
+	result := make([]byte, 32)
+	if len(input) >= pkSize+sigSize {
+		pk := input[:pkSize]
+		sig := input[pkSize : pkSize+sigSize]
+		msg := input[pkSize+sigSize:]
+		if pqsig.SLHDSASHA2128sVerify(pk, sig, msg) {
+			result[31] = 1
+		}
+	}
+	return result, nil
+}
+
+// PrecompiledContractsPQ contains the Osaka precompiles plus the PQ precompiles
+// 0x0113 (ML-DSA-65) and 0x0115 (SLH-DSA-SHA2-128s), active from pqBlock.
+// docs/xdc/pq-5051-format.md section 5.
+var PrecompiledContractsPQ = PrecompiledContracts{
+	common.BytesToAddress([]byte{0x01}): &ecrecover{},
+	common.BytesToAddress([]byte{0x02}): &sha256hash{},
+	common.BytesToAddress([]byte{0x03}): &ripemd160hash{},
+	common.BytesToAddress([]byte{0x04}): &dataCopy{},
+	common.BytesToAddress([]byte{0x05}): &bigModExp{eip2565: true, eip7823: true, eip7883: true},
+	common.BytesToAddress([]byte{0x06}): &bn256AddIstanbul{},
+	common.BytesToAddress([]byte{0x07}): &bn256ScalarMulIstanbul{},
+	common.BytesToAddress([]byte{0x08}): &bn256PairingIstanbul{},
+	common.BytesToAddress([]byte{0x09}): &blake2F{},
+	common.BytesToAddress([]byte{0x0a}): kzgStub,
+	common.BytesToAddress([]byte{0x0b}): &bls12381G1Add{},
+	common.BytesToAddress([]byte{0x0c}): &bls12381G1MultiExp{},
+	common.BytesToAddress([]byte{0x0d}): &bls12381G2Add{},
+	common.BytesToAddress([]byte{0x0e}): &bls12381G2MultiExp{},
+	common.BytesToAddress([]byte{0x0f}): &bls12381Pairing{},
+	common.BytesToAddress([]byte{0x10}): &bls12381MapG1{},
+	common.BytesToAddress([]byte{0x11}): &bls12381MapG2{},
+	common.BytesToAddress([]byte{0x1, 0x00}): &p256Verify{},
+	// PQ precompiles (pq-5051-format.md section 5)
+	common.BytesToAddress([]byte{0x01, 0x13}): &pqMLDSA65{},
+	common.BytesToAddress([]byte{0x01, 0x15}): &pqSLHDSA128s{},
+}
+
 var (
 	PrecompiledAddressesPrague    []common.Address
 	PrecompiledAddressesOsaka     []common.Address
+	PrecompiledAddressesPQ        []common.Address
 	PrecompiledAddressesEIP1559   []common.Address
 	PrecompiledAddressesXDCv2     []common.Address
 	PrecompiledAddressesIstanbul  []common.Address
@@ -218,10 +311,15 @@ func init() {
 	for k := range PrecompiledContractsOsaka {
 		PrecompiledAddressesOsaka = append(PrecompiledAddressesOsaka, k)
 	}
+	for k := range PrecompiledContractsPQ {
+		PrecompiledAddressesPQ = append(PrecompiledAddressesPQ, k)
+	}
 }
 
 func activePrecompiledContracts(rules params.Rules) PrecompiledContracts {
 	switch {
+	case rules.IsPQBlock:
+		return PrecompiledContractsPQ
 	case rules.IsOsaka:
 		return PrecompiledContractsOsaka
 	case rules.IsPrague:
@@ -247,6 +345,8 @@ func ActivePrecompiledContracts(rules params.Rules) PrecompiledContracts {
 // ActivePrecompiles returns the precompile addresses enabled with the current configuration.
 func ActivePrecompiles(rules params.Rules) []common.Address {
 	switch {
+	case rules.IsPQBlock:
+		return PrecompiledAddressesPQ
 	case rules.IsOsaka:
 		return PrecompiledAddressesOsaka
 	case rules.IsPrague:

@@ -625,3 +625,23 @@ func (x *XDPoS) GetEpochSwitchInfoBetween(chain consensus.ChainReader, begin, en
 	// Default "v1"
 	return nil, errors.New("not supported in the v1 consensus")
 }
+
+// VerifyPQSeal checks the hybrid seal of a V2 header against the PQ role-key
+// registry (chain 5051 pqConsensusBlock). It is a no-op on chains without
+// pqConsensusBlock or on V1 blocks.
+func (x *XDPoS) VerifyPQSeal(chain consensus.ChainReader, header *types.Header) error {
+	if x.config.BlockConsensusVersion(header.Number) != params.ConsensusEngineVersion2 {
+		return nil
+	}
+	return x.EngineV2.VerifyPQSeal(chain, header)
+}
+
+// StorePQSealKeys caches the Seal/Vote/Timeout keys read from a gap block's
+// post-state so that VerifyPQSeal can verify hybrid seals without live state.
+// Called from core.BlockChain.writeBlockWithState for V2 gap blocks.
+func (x *XDPoS) StorePQSealKeys(header *types.Header, statedb *state.StateDB) {
+	if x.config.BlockConsensusVersion(header.Number) != params.ConsensusEngineVersion2 {
+		return
+	}
+	x.EngineV2.StorePQSealKeys(header, statedb)
+}

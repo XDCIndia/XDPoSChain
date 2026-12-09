@@ -59,8 +59,15 @@ func ecrecover(header *types.Header, sigcache *utils.SigLRU) (common.Address, er
 		return address, nil
 	}
 
+	// For hybrid PQ seals (3,374 B) the ECDSA half signs keccak256(sealMessage),
+	// not sigHash directly. Truncate to the 65-byte ECDSA part and use sigHash as
+	// a safe fallback when no engine is available; Author() uses ecrecoverWith below.
+	ecSig := header.Validator
+	if len(ecSig) > 65 {
+		ecSig = ecSig[:65]
+	}
 	// Recover the public key and the Ethereum address
-	pubkey, err := crypto.Ecrecover(sigHash(header).Bytes(), header.Validator)
+	pubkey, err := crypto.Ecrecover(sigHash(header).Bytes(), ecSig)
 	if err != nil {
 		return common.Address{}, err
 	}
@@ -68,6 +75,27 @@ func ecrecover(header *types.Header, sigcache *utils.SigLRU) (common.Address, er
 	copy(signer[:], crypto.Keccak256(pubkey[1:])[12:])
 
 	sigcache.Add(hash, signer)
+	return signer, nil
+}
+
+// ecrecoverWith uses the engine's sealSignature to pick the correct digest for
+// hybrid blocks (keccak256(sealMessage)) instead of sigHash. Called by Author().
+func (x *XDPoS_v2) ecrecoverWith(header *types.Header) (common.Address, error) {
+	hash := header.Hash()
+	if address, known := x.signatures.Get(hash); known {
+		return address, nil
+	}
+	digest, ecSig, err := x.sealSignature(header)
+	if err != nil {
+		return common.Address{}, err
+	}
+	pubkey, err := crypto.Ecrecover(digest.Bytes(), ecSig)
+	if err != nil {
+		return common.Address{}, err
+	}
+	var signer common.Address
+	copy(signer[:], crypto.Keccak256(pubkey[1:])[12:])
+	x.signatures.Add(hash, signer)
 	return signer, nil
 }
 
@@ -239,8 +267,14 @@ func (x *XDPoS_v2) verifyMsgSignature(signedHashToBeVerified common.Hash, signat
 		return false, signerAddress, errors.New("empty masternode list detected when verifying message signatures")
 	}
 
+	// For hybrid PQ seals the first 65 bytes carry the ECDSA part; truncate so
+	// crypto.Ecrecover and hasLowS always see a 65-byte slice.
+	ecSig := types.Signature(signature)
+	if len(ecSig) > 65 {
+		ecSig = ecSig[:65]
+	}
 	// Recover the public key and the Ethereum address
-	pubkey, err := crypto.Ecrecover(signedHashToBeVerified.Bytes(), signature)
+	pubkey, err := crypto.Ecrecover(signedHashToBeVerified.Bytes(), ecSig)
 	if err != nil {
 		return false, signerAddress, fmt.Errorf("error while verifying message: %v", err)
 	}
@@ -249,7 +283,7 @@ func (x *XDPoS_v2) verifyMsgSignature(signedHashToBeVerified common.Hash, signat
 	for _, mn := range masternodes {
 		if mn == signerAddress {
 			// check flipped signature
-			if !hasLowS(signature) {
+			if !hasLowS(ecSig) {
 				log.Warn("[verifyMsgSignature] found evidence of attack", "signer", signerAddress, "message", signedHashToBeVerified.Hex())
 				return false, signerAddress, utils.ErrInvalidSignature
 			}

@@ -233,6 +233,16 @@ func (c *ChainConfig) IsAmsterdam(num *big.Int) bool {
 	return isForked(c.AmsterdamBlock, num)
 }
 
+// IsPQBlock returns whether num is at or past the PQ precompile activation block.
+func (c *ChainConfig) IsPQBlock(num *big.Int) bool {
+	return isForked(c.PQBlock, num)
+}
+
+// IsPQConsensus returns whether num is at or past the hybrid seal switch block.
+func (c *ChainConfig) IsPQConsensus(num *big.Int) bool {
+	return isForked(c.PQConsensusBlock, num)
+}
+
 // GasTable returns the gas table corresponding to the current phase (homestead or homestead reprice).
 //
 // The returned GasTable's fields shouldn't, under any circumstances, be changed.
@@ -277,6 +287,8 @@ type Rules struct {
 	IsPrague         bool
 	IsOsaka          bool
 	IsAmsterdam      bool
+	IsPQBlock        bool
+	IsPQConsensus    bool
 }
 
 // Rules returns the fork rules that apply at the given block number.
@@ -314,5 +326,7 @@ func (c *ChainConfig) Rules(num *big.Int) Rules {
 		IsPrague:         c.IsPrague(num),
 		IsOsaka:          c.IsOsaka(num),
 		IsAmsterdam:      c.IsAmsterdam(num),
+		IsPQBlock:        c.IsPQBlock(num),
+		IsPQConsensus:    c.IsPQConsensus(num),
 	}
 }

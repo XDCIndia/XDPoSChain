@@ -220,7 +220,80 @@ var (
 	// gasSStoreEIP3529 implements gas cost for SSTORE according to EIP-3529
 	// Replace `SSTORE_CLEARS_SCHEDULE` with `SSTORE_RESET_GAS + ACCESS_LIST_STORAGE_KEY_COST` (4,800)
 	gasSStoreEIP3529 = makeGasSStoreFunc(params.SstoreClearsScheduleRefundEIP3529)
+
+	// gasSStoreAmsterdam implements gas cost for SSTORE under Amsterdam EIP-8037/8038.
+	//
+	// Access model: warm (100) or cold (2100) PLUS StorageWriteAmsterdam (10000) for the first
+	// write to a slot in this transaction.  A NOOP (current == value) costs just the access fee.
+	//
+	// State gas: when a new slot is created (original == empty, value != empty) the creation
+	// occupies StorageCreationSize bytes in the state trie; each byte is priced at CostPerStateByte.
+	// The state gas is ADDED to the execution gas (total charged against contract.Gas) and also
+	// accumulated separately in evm.StateGasAccumulator so callers can split the two dimensions
+	// for block-level gas accounting (block GasUsed = max(execTotal, stateTotal)).
+	//
+	// Clearing refund: StorageClearRefundAmsterdam.
+	gasSStoreAmsterdam = makeGasSStoreAmsterdamFunc()
 )
+
+// makeGasSStoreAmsterdamFunc returns the SSTORE gas function for Amsterdam
+// (EIP-8037 / EIP-8038).  The returned function keeps the existing
+// `gasFunc` signature (returns a single uint64) and accumulates the state gas
+// component into evm.StateGasAccumulator so that the state_transition layer
+// can compute max(execDim, stateDim) for the block header GasUsed.
+func makeGasSStoreAmsterdamFunc() gasFunc {
+	return func(evm *EVM, contract *Contract, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
+		if evm.readOnly {
+			return 0, ErrWriteProtection
+		}
+		var (
+			y, x              = stack.Back(1), stack.peek()
+			slot              = common.Hash(x.Bytes32())
+			current, original = evm.StateDB.GetStateAndCommittedState(contract.Address(), slot)
+		)
+		value := common.Hash(y.Bytes32())
+
+		// Determine access tier (warm vs cold) and add the slot to the access list.
+		warm := true
+		if _, slotPresent := evm.StateDB.SlotInAccessList(contract.Address(), slot); !slotPresent {
+			warm = false
+			evm.StateDB.AddSlotToAccessList(contract.Address(), slot)
+		}
+
+		accessCost := params.WarmStorageAccessAmsterdam
+		if !warm {
+			accessCost = params.ColdStorageAccessAmsterdam
+		}
+
+		if current == value {
+			// NOOP: no write, just the access fee.
+			return accessCost, nil
+		}
+
+		if original == current {
+			if original == (common.Hash{}) {
+				// Create new slot: execution cost = access + write; state cost = slot size × CostPerStateByte.
+				stateCost := params.StorageCreationSize * params.CostPerStateByte
+				evm.StateGasAccumulator += stateCost
+				return accessCost + params.StorageWriteAmsterdam + stateCost, nil
+			}
+			if value == (common.Hash{}) {
+				// Delete existing slot.
+				evm.StateDB.AddRefund(params.StorageClearRefundAmsterdam)
+			}
+			return accessCost + params.StorageWriteAmsterdam, nil // write existing slot
+		}
+		if original != (common.Hash{}) {
+			if current == (common.Hash{}) { // recreate slot
+				evm.StateDB.SubRefund(params.StorageClearRefundAmsterdam)
+			} else if value == (common.Hash{}) { // delete slot
+				evm.StateDB.AddRefund(params.StorageClearRefundAmsterdam)
+			}
+		}
+		// Dirty update or reset-to-original: just access fee (write already paid).
+		return accessCost, nil
+	}
+}
 
 // makeSelfdestructGasFn can create the selfdestruct dynamic gas function for EIP-2929 and EIP-3539
 func makeSelfdestructGasFn(refundsEnabled bool) gasFunc {
