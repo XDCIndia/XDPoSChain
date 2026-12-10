@@ -123,7 +123,7 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 	x.signLock.RUnlock()
 
 	// Fast path: classical for blocks before pqConsensusBlock.
-	if !x.chainConfig.IsPQConsensus(header.Number) || pqs == nil {
+	if !x.chainConfig.IsPQConsensus(header.Number) {
 		return signFn(accounts.Account{Address: signer}, sigHash(header).Bytes())
 	}
 
@@ -135,7 +135,14 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 			switchNum = info.EpochSwitchBlockInfo.Number.Uint64()
 		}
 	}
-	_, _, hybrid := x.pqSealEpoch(switchNum)
+	gap, index, hybrid := x.pqSealEpoch(switchNum)
+	if hybrid {
+		// The loaded key must be the registered Seal key. Without a PQ signer, a
+		// signer with a registered key gets an error, not a 65 B seal that peers refuse.
+		if hybrid, err = x.pqSignMode(chain, pqRoleSeal, gap, index); err != nil {
+			return nil, err
+		}
+	}
 	if !hybrid {
 		// Classical epoch: even though block >= pqConsensusBlock, the epoch
 		// whose switch block is switchNum has start < pqConsensusBlock.
@@ -143,6 +150,9 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 	}
 
 	// Hybrid path.
+	if pqs == nil {
+		return nil, fmt.Errorf("hybrid seal: no PQ signer loaded")
+	}
 	msg := x.sealMessage(header)
 	digest := crypto.Keccak256Hash(msg)
 
@@ -177,14 +187,15 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 
 // signVoteHybrid signs a vote, using hybrid signing in hybrid epochs and the
 // classical path otherwise. Called by sendVote.
-func (x *XDPoS_v2) signVoteHybrid(blockInfo *types.BlockInfo, gapNumber uint64) (types.Signature, error) {
-	_, hybrid := x.pqGapEpoch(gapNumber)
-
-	x.signLock.RLock()
-	pqs := x.pqSigner
-	x.signLock.RUnlock()
-
-	if !hybrid || pqs == nil {
+func (x *XDPoS_v2) signVoteHybrid(chain consensus.ChainReader, blockInfo *types.BlockInfo, gapNumber uint64) (types.Signature, error) {
+	index, hybrid := x.pqGapEpoch(gapNumber)
+	if hybrid {
+		var err error
+		if hybrid, err = x.pqSignMode(chain, pqRoleVote, gapNumber, index); err != nil {
+			return nil, err
+		}
+	}
+	if !hybrid {
 		return x.signSignature(types.VoteSigHash(&types.VoteForSign{
 			ProposedBlockInfo: blockInfo,
 			GapNumber:         gapNumber,
@@ -197,14 +208,15 @@ func (x *XDPoS_v2) signVoteHybrid(blockInfo *types.BlockInfo, gapNumber uint64) 
 
 // signTimeoutHybrid signs a timeout, using hybrid signing in hybrid epochs and
 // the classical path otherwise. Called by sendTimeout.
-func (x *XDPoS_v2) signTimeoutHybrid(round types.Round, gapNumber uint64) (types.Signature, error) {
-	_, hybrid := x.pqGapEpoch(gapNumber)
-
-	x.signLock.RLock()
-	pqs := x.pqSigner
-	x.signLock.RUnlock()
-
-	if !hybrid || pqs == nil {
+func (x *XDPoS_v2) signTimeoutHybrid(chain consensus.ChainReader, round types.Round, gapNumber uint64) (types.Signature, error) {
+	index, hybrid := x.pqGapEpoch(gapNumber)
+	if hybrid {
+		var err error
+		if hybrid, err = x.pqSignMode(chain, pqRoleTimeout, gapNumber, index); err != nil {
+			return nil, err
+		}
+	}
+	if !hybrid {
 		return x.signSignature(types.TimeoutSigHash(&types.TimeoutForSign{
 			Round:     round,
 			GapNumber: gapNumber,

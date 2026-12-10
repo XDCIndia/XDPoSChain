@@ -33,12 +33,12 @@ import (
 )
 
 type XDPoS_v2 struct {
-	config       *params.XDPoSConfig  // Consensus engine configuration parameters
-	chainConfig  *params.ChainConfig  // Full chain config (fork rows, PQ blocks)
-	db           ethdb.Database       // Database to store and retrieve snapshot checkpoints
+	config       *params.XDPoSConfig         // Consensus engine configuration parameters
+	chainConfig  *params.ChainConfig         // Full chain config (fork rows, PQ blocks)
+	db           ethdb.Database              // Database to store and retrieve snapshot checkpoints
 	genesis      atomic.Pointer[common.Hash] // Block-0 hash, cached after first read
-	isInitilised bool                // status of v2 variables
-	whosTurn     common.Address      // Record waiting for who to mine
+	isInitilised bool                        // status of v2 variables
+	whosTurn     common.Address              // Record waiting for who to mine
 
 	snapshots       *lru.Cache[common.Hash, *SnapshotV2]            // Snapshots for gap block
 	signatures      *utils.SigLRU                                   // Signatures of recent blocks to speed up mining
@@ -52,6 +52,7 @@ type XDPoS_v2 struct {
 	signer   common.Address  // Ethereum address of the signing key
 	signFn   clique.SignerFn // Signer function to authorize hashes with
 	pqSigner *pqSignerState  // nil when PQ signing is not configured
+	pqWarn   warnLimiter     // rate limit of the PQ signer warning lines
 	lock     sync.RWMutex    // Protects the signer fields
 	signLock sync.RWMutex    // Protects the signer fields
 
@@ -1300,13 +1301,17 @@ func (x *XDPoS_v2) FindParentBlockToAssign(chain consensus.ChainReader) *types.B
 func (x *XDPoS_v2) allowedToSend(chain consensus.ChainReader, blockHeader *types.Header, sendType string) bool {
 	// Don't hold the signFn for the whole signing operation
 	x.signLock.RLock()
-	signer := x.signer
+	signer, pqs := x.signer, x.pqSigner
 	x.signLock.RUnlock()
 	// Check if the node can send this sendType
 	masterNodes := x.GetMasternodes(chain, blockHeader)
 	for i, mn := range masterNodes {
 		if signer == mn {
 			log.Debug("[allowedToSend] Yes, I'm allowed to send", "sendType", sendType, "MyAddress", signer.Hex(), "Index in master node list", i)
+			if pqs == nil && x.chainConfig.IsPQConsensus(blockHeader.Number) {
+				x.warnNotSending(sendType, signer, "masternode has no PQ signer loaded (--pq.keyfile): "+
+					"its classical 65 B signatures are refused by peers whose epoch has a registered key for it", time.Now())
+			}
 			return true
 		}
 	}
@@ -1315,6 +1320,16 @@ func (x *XDPoS_v2) allowedToSend(chain consensus.ChainReader, blockHeader *types
 	}
 	log.Debug("[allowedToSend] Not in the Masternode list, not suppose to send message", "sendType", sendType, "MyAddress", signer.Hex())
 	return false
+}
+
+// warnNotSending logs at warn level why a masternode with a signer sends an unusable
+// consensus message, at most once a minute per reason. It reports whether it logged.
+func (x *XDPoS_v2) warnNotSending(sendType string, signer common.Address, reason string, now time.Time) bool {
+	if !x.pqWarn.allow("send-"+reason, now) {
+		return false
+	}
+	log.Warn("[allowedToSend] "+reason, "sendType", sendType, "signer", signer)
+	return true
 }
 
 // Periodlly execution(Attached to engine initialisation during "new"). Used for pool cleaning etc

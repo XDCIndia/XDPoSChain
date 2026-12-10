@@ -321,7 +321,7 @@ func (x *XDPoS_v2) sendTimeout(chain consensus.ChainReader) error {
 		log.Debug("[sendTimeout] non-epoch-switch block found its epoch block and calculated the gapNumber", "epochSwitchInfo.EpochSwitchBlockInfo.Number", epochSwitchInfo.EpochSwitchBlockInfo.Number.Uint64(), "gapNumber", gapNumber)
 	}
 
-	signedHash, err := x.signTimeoutHybrid(x.currentRound, gapNumber)
+	signedHash, err := x.signTimeoutHybrid(chain, x.currentRound, gapNumber)
 	if err != nil {
 		log.Error("[sendTimeout] signTimeoutHybrid when sending out TC", "Error", err, "round", x.currentRound, "gap", gapNumber)
 		return err

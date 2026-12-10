@@ -22,7 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,10 +32,12 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/XDCx"
 	"github.com/XinFinOrg/XDPoSChain/XDCxlending"
 	"github.com/XinFinOrg/XDPoSChain/accounts"
+	"github.com/XinFinOrg/XDPoSChain/accounts/pqkeystore"
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/common/hexutil"
 	"github.com/XinFinOrg/XDPoSChain/consensus"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/engines/engine_v2"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/utils"
 	"github.com/XinFinOrg/XDPoSChain/consensus/ethash"
 	"github.com/XinFinOrg/XDPoSChain/contracts"
@@ -45,15 +49,13 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/core/txpool/locals"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/core/vm"
+	"github.com/XinFinOrg/XDPoSChain/crypto/pqsig"
 	"github.com/XinFinOrg/XDPoSChain/eth/downloader"
 	"github.com/XinFinOrg/XDPoSChain/eth/ethconfig"
 	"github.com/XinFinOrg/XDPoSChain/eth/filters"
 	"github.com/XinFinOrg/XDPoSChain/eth/gasprice"
 	"github.com/XinFinOrg/XDPoSChain/eth/hooks"
 	"github.com/XinFinOrg/XDPoSChain/eth/tracers"
-	"github.com/XinFinOrg/XDPoSChain/accounts/pqkeystore"
-	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/engines/engine_v2"
-	"github.com/XinFinOrg/XDPoSChain/crypto/pqsig"
 	"github.com/XinFinOrg/XDPoSChain/ethdb"
 	"github.com/XinFinOrg/XDPoSChain/event"
 	"github.com/XinFinOrg/XDPoSChain/internal/ethapi"
@@ -61,7 +63,6 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/log"
 	"github.com/XinFinOrg/XDPoSChain/miner"
 	"github.com/XinFinOrg/XDPoSChain/node"
-	"os"
 	"github.com/XinFinOrg/XDPoSChain/p2p"
 	"github.com/XinFinOrg/XDPoSChain/p2p/enr"
 	"github.com/XinFinOrg/XDPoSChain/params"
@@ -631,16 +632,28 @@ func (e *Ethereum) StartStaking(local bool) error {
 			log.Error("Etherbase account unavailable locally", "address", eb, "err", err)
 			return fmt.Errorf("signer missing: %v", err)
 		}
-		XDPoS.Authorize(eb, wallet.SignHash)
 
-		// Load PQ signer if configured (chain 5051 hybrid signing).
-		if kf := e.config.PQKeyFile; kf != "" {
-			if XDPoS.EngineV2 != nil {
-				if err2 := e.setPQSigner(XDPoS.EngineV2, eb, kf, e.config.PQPassword); err2 != nil {
-					log.Error("PQ signer not loaded — node will produce classical seals only", "err", err2)
+		// On a chain with pqConsensusBlock a node that cannot sign hybrid messages must
+		// not stake: load and check the PQ signer before the engine is authorized, and
+		// return an error (the caller exits) if it is missing, unusable or mismatched.
+		pqChain := e.blockchain.Config().PQConsensusBlock != nil
+		if err := requirePQKeyFile(e.blockchain.Config(), e.config.PQKeyFile); err != nil {
+			return err
+		}
+		if kf := e.config.PQKeyFile; kf != "" && XDPoS.EngineV2 != nil {
+			if err2 := e.setPQSigner(XDPoS.EngineV2, eb, kf, e.config.PQPassword); err2 != nil {
+				if pqChain {
+					return fmt.Errorf("%w: %v", ErrPQSigner, err2)
+				}
+				log.Error("PQ signer not loaded: this node will produce classical seals only", "err", err2)
+			} else if pqChain {
+				if err3 := checkPQRegistry(XDPoS.EngineV2, e.blockchain, eb); err3 != nil {
+					XDPoS.EngineV2.AuthorizePQ(nil, nil)
+					return err3
 				}
 			}
 		}
+		XDPoS.Authorize(eb, wallet.SignHash)
 	}
 	if local {
 		// If local (CPU) mining is started, we can disable the transaction rejection
@@ -766,6 +779,9 @@ func (e *Ethereum) LendingPool() *legacypool.LendingPool {
 // AuthorizePQ on v2 so it signs with the ML-DSA-65 key on chain 5051.
 // Key bytes are never logged.
 func (e *Ethereum) setPQSigner(v2 *engine_v2.XDPoS_v2, signer common.Address, keyFile, password string) error {
+	if password == "" {
+		return errors.New("pq keyfile: --pq.password is required with --pq.keyfile (an empty password is never tried)")
+	}
 	raw, err := os.ReadFile(keyFile)
 	if err != nil {
 		return fmt.Errorf("pq keyfile: %w", err)
@@ -795,5 +811,57 @@ func (e *Ethereum) setPQSigner(v2 *engine_v2.XDPoS_v2, signer common.Address, ke
 		return sig, nil
 	})
 	engine_v2.LogPQSignerLoaded(signer, pk)
+	return nil
+}
+
+// ErrPQSigner is wrapped by every StartStaking error that stops a node from staking
+// because it cannot sign on a chain with pqConsensusBlock. The caller treats it as
+// fatal: without a usable PQ signer the node would run as a masternode and send
+// classical 65 B seals, votes and timeouts that peers refuse.
+var ErrPQSigner = errors.New("PQ signer unusable")
+
+// requirePQKeyFile returns an ErrPQSigner error when a node is asked to stake on a
+// chain with pqConsensusBlock and has no --pq.keyfile.
+func requirePQKeyFile(cfg *params.ChainConfig, keyFile string) error {
+	if cfg == nil || cfg.PQConsensusBlock == nil || keyFile != "" {
+		return nil
+	}
+	return fmt.Errorf("%w: this chain has pqConsensusBlock %v and staking needs --pq.keyfile (with --pq.password); "+
+		"without it the node would sign classical 65 B seals, votes and timeouts that its peers refuse",
+		ErrPQSigner, cfg.PQConsensusBlock)
+}
+
+// pqRegistryReporter is the part of the V2 engine that checkPQRegistry uses.
+type pqRegistryReporter interface {
+	PQSignerRegistryReport(chain consensus.ChainReader, signer common.Address) ([]engine_v2.PQRoleKeyStatus, error)
+}
+
+// checkPQRegistry compares the loaded PQ key with the registry (0x...5051) for the
+// Seal, Vote and Timeout role of the current epoch. It logs one line per role and
+// returns an ErrPQSigner error if any registered key differs from the loaded one. A
+// role with no registered key is only logged: the key may be registered for a later
+// epoch.
+func checkPQRegistry(v2 pqRegistryReporter, chain consensus.ChainReader, signer common.Address) error {
+	report, err := v2.PQSignerRegistryReport(chain, signer)
+	if err != nil {
+		log.Warn("[PQ signer] cannot compare the loaded key with the registry", "signer", signer, "err", err)
+		return nil
+	}
+	var bad []string
+	for _, r := range report {
+		switch r.State {
+		case engine_v2.PQKeyMatch:
+			log.Info("[PQ signer] role key matches the registry", "role", r.Role, "epoch", r.Epoch, "signer", signer, "key", r.Loaded)
+		case engine_v2.PQKeyUnregistered:
+			log.Warn("[PQ signer] no key registered for this role in the current epoch", "role", r.Role, "epoch", r.Epoch, "signer", signer, "loaded", r.Loaded)
+		default:
+			log.Error("[PQ signer] role key differs from the registry", "role", r.Role, "epoch", r.Epoch, "signer", signer, "registered", r.Registered, "loaded", r.Loaded)
+			bad = append(bad, r.Role)
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("%w: the key in --pq.keyfile is not the key registered for %s in the current epoch (roles: %s)",
+			ErrPQSigner, signer.Hex(), strings.Join(bad, ", "))
+	}
 	return nil
 }
