@@ -21,6 +21,9 @@ func jsonKeyToForkFieldName(jsonKey string) string {
 	if strings.HasPrefix(jsonKey, "tip") {
 		return "TIP" + jsonKey[len("tip"):]
 	}
+	if strings.HasPrefix(jsonKey, "pq") {
+		return "PQ" + jsonKey[len("pq"):]
+	}
 	if strings.HasPrefix(jsonKey, "eip") {
 		return "EIP" + jsonKey[len("eip"):]
 	}

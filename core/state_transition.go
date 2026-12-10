@@ -113,13 +113,59 @@ func IntrinsicGasAmsterdam(data []byte, accessList types.AccessList, authList []
 		}
 	}
 	if accessList != nil {
-		gas += uint64(len(accessList)) * params.TxAccessListAddressGasAmsterdam
-		gas += uint64(accessList.StorageKeys()) * params.TxAccessListStorageKeyGasAmsterdam
+		addresses := uint64(len(accessList))
+		storageKeys := uint64(accessList.StorageKeys())
+		gas += addresses * params.TxAccessListAddressGasAmsterdam
+		gas += storageKeys * params.TxAccessListStorageKeyGasAmsterdam
+		// EIP-7981: access list data is charged on top of the per-entry cost, at
+		// the EIP-7976 floor rate for every byte.
+		gas += addresses * accessListAddressDataGas
+		gas += storageKeys * accessListStorageKeyDataGas
 	}
 	if authList != nil {
 		gas += uint64(len(authList)) * params.CallNewAccountGas
 	}
 	return gas, nil
+}
+
+const (
+	// EIP-7981 access list data cost: every byte counts as a non-zero byte
+	// (4 tokens) priced at the EIP-7976 floor rate.
+	accessListAddressDataGas    = uint64(common.AddressLength) * params.TxTokenPerNonZeroByte * params.TxCostFloorPerToken7976
+	accessListStorageKeyDataGas = uint64(common.HashLength) * params.TxTokenPerNonZeroByte * params.TxCostFloorPerToken7976
+)
+
+// FloorDataGasAmsterdam computes the EIP-7623 calldata floor for Amsterdam blocks.
+// EIP-7976 prices every calldata byte as 4 tokens at 16 gas per token (zero and
+// non-zero bytes alike), EIP-7981 adds tokens for access list entries, and the
+// floor is anchored to the EIP-2780 intrinsic base instead of the flat 21000.
+func FloorDataGasAmsterdam(data []byte, accessList types.AccessList, from common.Address, to *common.Address, value *big.Int, isContractCreation bool) (uint64, error) {
+	tokens := uint64(len(data))
+	if math.MaxUint64/params.TxTokenPerNonZeroByte < tokens {
+		return 0, ErrGasUintOverflow
+	}
+	tokens *= params.TxTokenPerNonZeroByte
+
+	const (
+		addressTokens    = uint64(common.AddressLength) * params.TxTokenPerNonZeroByte
+		storageKeyTokens = uint64(common.HashLength) * params.TxTokenPerNonZeroByte
+	)
+	addresses := uint64(len(accessList))
+	if (math.MaxUint64-tokens)/addressTokens < addresses {
+		return 0, ErrGasUintOverflow
+	}
+	tokens += addresses * addressTokens
+	storageKeys := uint64(accessList.StorageKeys())
+	if (math.MaxUint64-tokens)/storageKeyTokens < storageKeys {
+		return 0, ErrGasUintOverflow
+	}
+	tokens += storageKeys * storageKeyTokens
+
+	base := intrinsicBaseGasEIP2780(from, to, value, isContractCreation)
+	if (math.MaxUint64-base)/params.TxCostFloorPerToken7976 < tokens {
+		return 0, ErrGasUintOverflow
+	}
+	return base + tokens*params.TxCostFloorPerToken7976, nil
 }
 
 // IntrinsicGas computes the 'intrinsic gas' for a message with the given data.
@@ -504,7 +550,11 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 	}
 	// Gas limit suffices for the floor data cost (EIP-7623)
 	if rules.IsPrague {
-		floorDataGas, err = FloorDataGas(msg.Data)
+		if rules.IsAmsterdam {
+			floorDataGas, err = FloorDataGasAmsterdam(msg.Data, msg.AccessList, msg.From, msg.To, msg.Value, contractCreation)
+		} else {
+			floorDataGas, err = FloorDataGas(msg.Data)
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -140,7 +140,12 @@ func ValidateTransaction(tx *types.Transaction, head *types.Header, signer types
 	// Ensure the transaction has more gas than the bare minimum needed to
 	// cover the transaction metadata.
 	// XDC schedules the EIP-2028 calldata pricing with the Prague fork.
-	intrGas, err := core.IntrinsicGas(tx.Data(), tx.AccessList(), tx.SetCodeAuthorizations(), tx.To() == nil, true, rules.IsPrague, rules.IsEIP1559)
+	var intrGas uint64
+	if rules.IsAmsterdam {
+		intrGas, err = core.IntrinsicGasAmsterdam(tx.Data(), tx.AccessList(), tx.SetCodeAuthorizations(), from, tx.To(), tx.Value(), tx.To() == nil, rules.IsPrague, rules.IsEIP1559)
+	} else {
+		intrGas, err = core.IntrinsicGas(tx.Data(), tx.AccessList(), tx.SetCodeAuthorizations(), tx.To() == nil, true, rules.IsPrague, rules.IsEIP1559)
+	}
 	if err != nil {
 		return err
 	}
@@ -149,7 +154,12 @@ func ValidateTransaction(tx *types.Transaction, head *types.Header, signer types
 	}
 	// Ensure the transaction can cover floor data gas.
 	if rules.IsPrague {
-		floorDataGas, err := core.FloorDataGas(tx.Data())
+		var floorDataGas uint64
+		if rules.IsAmsterdam {
+			floorDataGas, err = core.FloorDataGasAmsterdam(tx.Data(), tx.AccessList(), from, tx.To(), tx.Value(), tx.To() == nil)
+		} else {
+			floorDataGas, err = core.FloorDataGas(tx.Data())
+		}
 		if err != nil {
 			return err
 		}

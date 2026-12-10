@@ -139,6 +139,8 @@ func TestCloneChainConfigDeepCopiesMigratedForkBlocks(t *testing.T) {
 		PragueBlock:                 big.NewInt(160),
 		OsakaBlock:                  big.NewInt(170),
 		AmsterdamBlock:              big.NewInt(175),
+		PQBlock:                     big.NewInt(176),
+		PQConsensusBlock:            big.NewInt(177),
 		DynamicGasLimitBlock:        big.NewInt(180),
 		TIPFixedRewardBlock:         big.NewInt(190),
 		TIPUpgradePenaltyBlock:      big.NewInt(200),
