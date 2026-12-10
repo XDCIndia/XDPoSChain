@@ -679,6 +679,13 @@ func (srv *Server) maxDialedConns() (limit int) {
 	if limit == 0 {
 		limit = 1
 	}
+	// Ensure all configured static nodes can be dialled even when --maxpeers is
+	// small.  Without this, fast-connecting loopback static peers (gateway,
+	// relay) can fill the only 2 dial slots (8/3=2) before any remote static
+	// peer gets a chance, leaving "tried=0" in the dialler log permanently.
+	if n := len(srv.StaticNodes); n > limit {
+		limit = n
+	}
 	return limit
 }
 
