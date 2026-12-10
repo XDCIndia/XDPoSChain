@@ -1,5 +1,5 @@
 // Copyright (c) 2026 XDC Network
-// XDC QNet 5051 PQ account sub-commands (#2290 step 2).
+// XDC QNet 5051 PQ account sub-commands.
 // Key bytes never appear in logs or command-line flags.
 package main
 
@@ -47,7 +47,7 @@ var pqSubcommands = []*cli.Command{
 			utils.LightKDFFlag,
 		},
 		Description: `
-    geth account pq-keygen [--datadir <dir>] [--password <file>] [--lightkdf]
+    XDC account pq-keygen [--datadir <dir>] [--password <file>] [--lightkdf]
 
 Generates a fresh ML-DSA-65 key and writes an xone-pq-1 keystore file to
 <datadir>/pqkeystore/. The public key hash (keccak256 of the 1,952-byte key)
@@ -63,7 +63,7 @@ line or in log output.`,
 		ArgsUsage: "<keyfile>",
 		Action:    pqInspect,
 		Description: `
-    geth account pq-inspect <keyfile>
+    XDC account pq-inspect <keyfile>
 
 Reads an xone-pq-1 PQ keystore file and prints the algorithm name and the
 keccak256 hash of the public key. The file is not decrypted; no password is
@@ -113,7 +113,7 @@ func pqKeyGen(ctx *cli.Context) error {
 
 func pqInspect(ctx *cli.Context) error {
 	if ctx.NArg() < 1 {
-		return fmt.Errorf("usage: geth account pq-inspect <keyfile>")
+		return fmt.Errorf("usage: XDC account pq-inspect <keyfile>")
 	}
 	path := ctx.Args().First()
 	keyjson, err := os.ReadFile(path)

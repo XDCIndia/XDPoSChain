@@ -1,5 +1,5 @@
 // Copyright (c) 2026 XDC Network
-// XDC QNet 5051 PQ registry sub-commands: pq-register and pq-check (#2290 step 4, #2299).
+// XDC QNet 5051 PQ registry sub-commands: pq-register and pq-check.
 // Key bytes never appear in logs or command-line flags.
 package main
 
@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"time"
 
 	ethereum "github.com/XinFinOrg/XDPoSChain"
 	"github.com/XinFinOrg/XDPoSChain/accounts"
@@ -70,6 +71,32 @@ var pqSendFlag = &cli.BoolFlag{
 	Usage: "Sign ML-DSA-65 proofs of possession and send register() transactions to the live registry",
 }
 
+// pqDryRunFlag previews the live registration without signing or sending anything.
+var pqDryRunFlag = &cli.BoolFlag{
+	Name:  "dry-run",
+	Usage: "Preview the live registration (chain, epoch, role state, gas, fee) and send nothing; implies the live mode, needs --rpc",
+}
+
+// pqFeeCapFlag is the highest fee, in XDC, of one register() transaction.
+var pqFeeCapFlag = &cli.StringFlag{
+	Name:  "fee-cap",
+	Usage: "Refuse to send a register() transaction whose gas limit times gas price exceeds this many XDC",
+	Value: "1",
+}
+
+// pqChainIDFlag is the chain the registry lives on.
+var pqChainIDFlag = &cli.Uint64Flag{
+	Name:  "chain-id",
+	Usage: "Chain ID the RPC endpoint must report before anything is signed",
+	Value: pqDefaultChainID,
+}
+
+// pqGasLimitFlag overrides the estimated gas limit.
+var pqGasLimitFlag = &cli.Uint64Flag{
+	Name:  "gas-limit",
+	Usage: "Gas limit of each register() transaction (default: eth_estimateGas plus a margin)",
+}
+
 // pqCheckRPCFlag is the RPC endpoint to query.
 var pqCheckRPCFlag = &cli.StringFlag{
 	Name:  "rpc",
@@ -89,8 +116,8 @@ func init() {
 
 var pqRegistrySubcommands = []*cli.Command{
 	{
-		Name:  "pq-register",
-		Usage: "Build genesis storage slots to register ML-DSA-65 keys in the 0x...5051 registry",
+		Name:   "pq-register",
+		Usage:  "Build genesis storage slots to register ML-DSA-65 keys in the 0x...5051 registry",
 		Action: pqRegister,
 		Flags: []cli.Flag{
 			utils.DataDirFlag,
@@ -101,32 +128,50 @@ var pqRegistrySubcommands = []*cli.Command{
 			pqRegisterFromEpochFlag,
 			pqRegisterOutFlag,
 			pqSendFlag,
+			pqDryRunFlag,
+			pqFeeCapFlag,
+			pqChainIDFlag,
+			pqGasLimitFlag,
 			pqCheckRPCFlag,
 		},
 		Description: `
-    geth account pq-register --validator <addr> --from-epoch <n> \
+    XDC account pq-register --validator <addr> --from-epoch <n> \
         [--pq.keyfile <file>] [--password <file>] \
         [--datadir <dir>] [--out <file>]
 
-    geth account pq-register --send --validator <addr> --rpc <url> \
+    XDC account pq-register --dry-run --validator <addr> --rpc <url> \
         [--pq.keyfile <file>] [--password <file>] [--datadir <dir>] \
-        [--keystore <dir>]
+        [--chain-id <id>] [--fee-cap <xdc>] [--gas-limit <gas>]
+
+    XDC account pq-register --send --validator <addr> --rpc <url> \
+        [--pq.keyfile <file>] [--password <file>] [--datadir <dir>] \
+        [--keystore <dir>] [--chain-id <id>] [--fee-cap <xdc>] [--gas-limit <gas>]
 
 Without --send: reads the ML-DSA-65 public key from the PQ keystore and prints
 (or writes to --out) a JSON object of EVM storage slot key/value pairs for the
 Seal (0), Vote (1) and Timeout (2) roles in the 0x...5051 registry. Merge into
 genesis.json.
 
+With --dry-run: reads the live registry and prints what --send would do (chain
+ID, target epoch, the state of each role, the estimated gas, the gas price and the
+fee against --fee-cap). Nothing is signed with the validator key and nothing is sent.
+
 With --send: signs ML-DSA-65 proofs of possession for all three roles and sends
 one register(role,key,pop) transaction each to the live registry. Each call uses
-~7.1 M gas; at 625 gwei base fee that exceeds the default 1 XDC rpc.txfeecap.
-The command re-checks targetEpoch() before each send and runs pq-check at the end.
+~7.1 M gas; at 625 gwei base fee that exceeds the default 1 XDC rpc.txfeecap, so
+raise --rpc.txfeecap on the node and --fee-cap here. Before anything is signed the
+RPC chain ID must equal --chain-id (default 5051). The gas limit is estimated with
+eth_estimateGas plus a margin, and a transaction whose gas limit times gas price
+exceeds --fee-cap (default 1 XDC) is refused. A role that already holds this key is
+skipped, so a rerun after a partial send finishes the rest. The command waits at
+most 2 minutes for each receipt, re-checks targetEpoch() before each send and runs
+pq-check at the end.
 
 Key bytes are not written to logs or command-line output.`,
 	},
 	{
-		Name:  "pq-check",
-		Usage: "Verify that ML-DSA-65 keys in the 0x...5051 registry match the local keystore",
+		Name:   "pq-check",
+		Usage:  "Verify that ML-DSA-65 keys in the 0x...5051 registry match the local keystore",
 		Action: pqCheck,
 		Flags: []cli.Flag{
 			utils.DataDirFlag,
@@ -136,7 +181,7 @@ Key bytes are not written to logs or command-line output.`,
 			pqCheckEpochFlag,
 		},
 		Description: `
-    geth account pq-check --validator <addr> --epoch <n> --rpc <url> \
+    XDC account pq-check --validator <addr> --epoch <n> --rpc <url> \
         [--pq.keyfile <file>] [--datadir <dir>]
 
 Reads registry storage for the given validator (Seal, Vote, Timeout) from the
@@ -250,8 +295,8 @@ func pqRegister(ctx *cli.Context) error {
 	}
 	validator := common.HexToAddress(validatorStr)
 
-	if ctx.Bool(pqSendFlag.Name) {
-		return pqSendRegistrations(ctx, validator)
+	if ctx.Bool(pqSendFlag.Name) || ctx.Bool(pqDryRunFlag.Name) {
+		return pqSendRegistrations(ctx, validator, ctx.Bool(pqDryRunFlag.Name))
 	}
 
 	fromEpoch := ctx.Uint64(pqRegisterFromEpochFlag.Name)
@@ -330,8 +375,91 @@ func pqRegisterCalldata(role uint8, pk, pop []byte) []byte {
 	return buf
 }
 
+// pqDefaultChainID is QNet 5051, the chain of the registry predeploy.
+const pqDefaultChainID = 5051
+
+// pqGasFloor is the lowest gas limit of a register() transaction: the cost of the
+// first transfer to a new account under EIP-8037 is about 204,600 gas, so nothing
+// below this can run.
+const pqGasFloor = 270_000
+
+// pqGasMargin is added to the estimated gas, in percent.
+const pqGasMargin = 25
+
+// pqReceiptTimeout and pqReceiptInterval bound the wait for one receipt.
+const (
+	pqReceiptTimeout  = 2 * time.Minute
+	pqReceiptInterval = time.Second
+)
+
+// pqCheckChainID refuses an RPC endpoint that is not on the expected chain.
+func pqCheckChainID(got *big.Int, want uint64) error {
+	if got == nil || !got.IsUint64() || got.Uint64() != want {
+		return fmt.Errorf("the RPC endpoint reports chain ID %v, want %d (set --chain-id for another chain)", got, want)
+	}
+	return nil
+}
+
+// pqParseFeeCap converts a --fee-cap value in XDC (a decimal, for example "1" or
+// "0.5") to wei. It must be positive.
+func pqParseFeeCap(s string) (*big.Int, error) {
+	r, ok := new(big.Rat).SetString(strings.TrimSpace(s))
+	if !ok || r.Sign() <= 0 {
+		return nil, fmt.Errorf("--fee-cap %q is not a positive number of XDC", s)
+	}
+	r.Mul(r, new(big.Rat).SetInt(big.NewInt(1e18)))
+	if !r.IsInt() {
+		return nil, fmt.Errorf("--fee-cap %q has more than 18 decimals", s)
+	}
+	return new(big.Int).Set(r.Num()), nil
+}
+
+// pqTxFee is the highest fee of a transaction with the given gas limit and price.
+func pqTxFee(gasPrice *big.Int, gas uint64) *big.Int {
+	return new(big.Int).Mul(gasPrice, new(big.Int).SetUint64(gas))
+}
+
+// pqCheckFeeCap refuses a transaction whose fee exceeds the cap.
+func pqCheckFeeCap(gasPrice *big.Int, gas uint64, capWei *big.Int) error {
+	if fee := pqTxFee(gasPrice, gas); fee.Cmp(capWei) > 0 {
+		return fmt.Errorf("the fee of one register() transaction, %s XDC (%d gas at %s wei), exceeds --fee-cap %s XDC",
+			pqFormatXDC(fee), gas, gasPrice, pqFormatXDC(capWei))
+	}
+	return nil
+}
+
+// pqFormatXDC prints wei as XDC with 4 decimals.
+func pqFormatXDC(wei *big.Int) string {
+	return new(big.Float).Quo(new(big.Float).SetInt(wei), new(big.Float).SetInt(big.NewInt(1e18))).Text('f', 4)
+}
+
+// pqGasLimit is the gas limit to send: the estimate plus pqGasMargin percent, and at
+// least pqGasFloor. A non-zero override wins.
+func pqGasLimit(estimate, override uint64) uint64 {
+	if override != 0 {
+		return override
+	}
+	gas := estimate + estimate*pqGasMargin/100
+	if gas < pqGasFloor {
+		gas = pqGasFloor
+	}
+	return gas
+}
+
+// pqRegistryClient is the part of ethclient.Client that the registration uses.
+type pqRegistryClient interface {
+	ChainID(ctx context.Context) (*big.Int, error)
+	PendingNonceAt(ctx context.Context, account common.Address) (uint64, error)
+	SuggestGasPrice(ctx context.Context) (*big.Int, error)
+	EstimateGas(ctx context.Context, msg ethereum.CallMsg) (uint64, error)
+	CallContract(ctx context.Context, msg ethereum.CallMsg, blockNumber *big.Int) ([]byte, error)
+	StorageAt(ctx context.Context, account common.Address, key common.Hash, blockNumber *big.Int) ([]byte, error)
+	SendTransaction(ctx context.Context, tx *types.Transaction) error
+	TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error)
+}
+
 // pqReadTargetEpoch calls targetEpoch() on the registry and returns the result.
-func pqReadTargetEpoch(ctx context.Context, client *ethclient.Client) (uint64, error) {
+func pqReadTargetEpoch(ctx context.Context, client pqRegistryClient) (uint64, error) {
 	sel := crypto.Keccak256([]byte("targetEpoch()"))[:4]
 	result, err := client.CallContract(ctx, ethereum.CallMsg{
 		To:   &pqRoleRegistryAddr,
@@ -346,23 +474,84 @@ func pqReadTargetEpoch(ctx context.Context, client *ethclient.Client) (uint64, e
 	return new(big.Int).SetBytes(result[len(result)-32:]).Uint64(), nil
 }
 
-// pqSendRegistrations signs and sends register(role, key, pop) for roles 0-2.
-// #2299: live-chain PQ role key registration from the validator keystore.
-func pqSendRegistrations(ctx *cli.Context, validator common.Address) error {
+// pqRecordMatches reports whether a registry record (head word plus key words)
+// is an open record that holds exactly pk.
+func pqRecordMatches(head common.Hash, words []common.Hash, pk []byte) bool {
+	if head == (common.Hash{}) {
+		return false
+	}
+	if _, _, validTo := pqDecodeHeader(head); validTo != 0 {
+		return false
+	}
+	for i := range words {
+		if words[i] != pqRegKeyChunk(pk, i) {
+			return false
+		}
+	}
+	return true
+}
+
+// pqRoleState reads records k=0 and k=1 of (validator, role). It returns
+// registered=true when an open record already holds pk, and an error when an
+// open record holds a different key (that needs rotate, not register).
+func pqRoleState(ctx context.Context, client pqRegistryClient, validator common.Address, role uint64, pk []byte) (bool, error) {
+	nWords := (len(pk) + 31) / 32
+	for k := uint64(0); k < 2; k++ {
+		base := pqRegRecordSlot(validator, role, k)
+		hb, err := client.StorageAt(ctx, pqRoleRegistryAddr, base, nil)
+		if err != nil {
+			return false, err
+		}
+		head := common.BytesToHash(hb)
+		if head == (common.Hash{}) {
+			continue
+		}
+		words := make([]common.Hash, nWords)
+		for i := 0; i < nWords; i++ {
+			b, err := client.StorageAt(ctx, pqRoleRegistryAddr, pqSlotInc(base, int64(i+1)), nil)
+			if err != nil {
+				return false, err
+			}
+			words[i] = common.BytesToHash(b)
+		}
+		if pqRecordMatches(head, words, pk) {
+			return true, nil
+		}
+		if _, _, validTo := pqDecodeHeader(head); validTo == 0 {
+			return false, fmt.Errorf("role %d already has a different open key: use rotate, not register", role)
+		}
+	}
+	return false, nil
+}
+
+// pqSendRegistrations signs and sends register(role, key, pop) for roles 0-2, or,
+// with dryRun, prints what it would send and sends nothing.
+func pqSendRegistrations(ctx *cli.Context, validator common.Address, dryRun bool) error {
+	cmdName := "pq-register --send"
+	if dryRun {
+		cmdName = "pq-register --dry-run"
+	}
 	rpcURL := ctx.String(pqCheckRPCFlag.Name)
 	if rpcURL == "" {
-		return fmt.Errorf("pq-register --send: --rpc is required")
+		return fmt.Errorf("%s: --rpc is required", cmdName)
+	}
+	feeCap, err := pqParseFeeCap(ctx.String(pqFeeCapFlag.Name))
+	if err != nil {
+		return fmt.Errorf("%s: %w", cmdName, err)
 	}
 	client, err := ethclient.Dial(rpcURL)
 	if err != nil {
-		return fmt.Errorf("pq-register --send: dial %s: %w", rpcURL, err)
+		return fmt.Errorf("%s: dial %s: %w", cmdName, rpcURL, err)
 	}
 	defer client.Close()
 
 	bg := context.Background()
 	chainID, err := client.ChainID(bg)
 	if err != nil {
-		return fmt.Errorf("pq-register --send: get chainID: %w", err)
+		return fmt.Errorf("%s: get chainID: %w", cmdName, err)
+	}
+	if err := pqCheckChainID(chainID, ctx.Uint64(pqChainIDFlag.Name)); err != nil {
+		return fmt.Errorf("%s: %w", cmdName, err)
 	}
 
 	// Load PQ key (need seed for signing; password required).
@@ -378,11 +567,11 @@ func pqSendRegistrations(ctx *cli.Context, validator common.Address) error {
 		}
 	}
 	if pkPath == "" {
-		return fmt.Errorf("pq-register --send: no PQ key found; use --pq.keyfile")
+		return fmt.Errorf("%s: no PQ key found; use --pq.keyfile", cmdName)
 	}
 	raw, err := os.ReadFile(pkPath)
 	if err != nil {
-		return fmt.Errorf("pq-register --send: read PQ key: %w", err)
+		return fmt.Errorf("%s: read PQ key: %w", cmdName, err)
 	}
 	password, ok := readPasswordFromFile(ctx.Path(utils.PasswordFileFlag.Name))
 	if !ok {
@@ -390,50 +579,61 @@ func pqSendRegistrations(ctx *cli.Context, validator common.Address) error {
 	}
 	dk, err := pqkeystore.Decrypt(raw, password)
 	if err != nil {
-		return fmt.Errorf("pq-register --send: decrypt PQ key: %w", err)
+		return fmt.Errorf("%s: decrypt PQ key: %w", cmdName, err)
 	}
 	var seed [pqsig.MLDSA65SeedSize]byte
 	copy(seed[:], dk.Seed)
+	for i := range dk.Seed {
+		dk.Seed[i] = 0
+	}
+	defer func() {
+		for i := range seed {
+			seed[i] = 0
+		}
+	}()
 	pk := dk.PublicKey
 	pkHash := crypto.Keccak256Hash(pk)
 
-	// Load validator ECDSA keystore for transaction signing.
-	am := makeAccountManager(ctx)
-	ksBackends := am.Backends(keystore.KeyStoreType)
-	if len(ksBackends) == 0 {
-		return fmt.Errorf("pq-register --send: no ECDSA keystore available")
-	}
-	ks := ksBackends[0].(*keystore.KeyStore)
+	// Load validator ECDSA keystore for transaction signing. A dry run signs nothing
+	// with it, so it does not unlock the account.
+	var ks *keystore.KeyStore
 	acct := accounts.Account{Address: validator}
-	if err := ks.Unlock(acct, password); err != nil {
-		return fmt.Errorf("pq-register --send: unlock validator account %s: %w", validator.Hex(), err)
+	if !dryRun {
+		am := makeAccountManager(ctx)
+		ksBackends := am.Backends(keystore.KeyStoreType)
+		if len(ksBackends) == 0 {
+			return fmt.Errorf("%s: no ECDSA keystore available", cmdName)
+		}
+		ks = ksBackends[0].(*keystore.KeyStore)
+		if err := ks.Unlock(acct, password); err != nil {
+			return fmt.Errorf("%s: unlock validator account %s: %w", cmdName, validator.Hex(), err)
+		}
+		defer ks.Lock(validator)
 	}
-	defer ks.Lock(validator)
 
 	nonce, err := client.PendingNonceAt(bg, validator)
 	if err != nil {
-		return fmt.Errorf("pq-register --send: get nonce: %w", err)
+		return fmt.Errorf("%s: get nonce: %w", cmdName, err)
 	}
 	gasPrice, err := client.SuggestGasPrice(bg)
 	if err != nil {
-		return fmt.Errorf("pq-register --send: get gas price: %w", err)
+		return fmt.Errorf("%s: get gas price: %w", cmdName, err)
 	}
-	// Gas per register() call is ~7.1 M. At 625 gwei that is ~4.5 XDC,
-	// which exceeds the typical 1 XDC rpc.txfeecap. Warn explicitly.
-	const gasLimit = uint64(7_500_000)
-	txFee := new(big.Int).Mul(gasPrice, new(big.Int).SetUint64(gasLimit))
-	xdcFee := new(big.Float).Quo(new(big.Float).SetInt(txFee), new(big.Float).SetInt(big.NewInt(1e18)))
-	fmt.Printf("Gas price: %s gwei  Estimated fee per tx: %.4f XDC\n",
-		new(big.Int).Div(gasPrice, big.NewInt(1e9)).String(), xdcFee)
+	fmt.Printf("Chain ID: %s  Validator: %s  Gas price: %s gwei  Fee cap: %s XDC\n",
+		chainID, validator.Hex(), new(big.Int).Div(gasPrice, big.NewInt(1e9)), pqFormatXDC(feeCap))
 	fmt.Println("NOTE: each register() uses ~7.1 M gas and may exceed your node's --rpc.txfeecap (default 1 XDC).")
 	fmt.Println("      If the tx fails with 'tx fee exceeds cap', restart the node with a higher --rpc.txfeecap.")
 
-	// Read initial targetEpoch — all three txs must land in the same epoch.
+	// Read initial targetEpoch: all three txs must land in the same epoch.
 	targetEpoch, err := pqReadTargetEpoch(bg, client)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Target epoch: %d  Sending 3 register() transactions...\n", targetEpoch)
+	if dryRun {
+		fmt.Printf("Target epoch: %d  Dry run: nothing is signed with the validator key or sent.\n", targetEpoch)
+	} else {
+		fmt.Printf("Target epoch: %d  Sending register() transactions...\n", targetEpoch)
+	}
 
 	for _, role := range []uint64{pqRegRoleSeal, pqRegRoleVote, pqRegRoleTimeout} {
 		// Re-check target epoch before each send.
@@ -442,16 +642,44 @@ func pqSendRegistrations(ctx *cli.Context, validator common.Address) error {
 			return err
 		}
 		if te != targetEpoch {
-			return fmt.Errorf("pq-register --send: target epoch changed from %d to %d mid-send; restart", targetEpoch, te)
+			return fmt.Errorf("%s: target epoch changed from %d to %d mid-send; restart", cmdName, targetEpoch, te)
 		}
 
+		// A role that already holds this key is skipped, so a rerun after a
+		// partial send finishes the rest.
+		if done, err := pqRoleState(bg, client, validator, role, pk); err != nil {
+			return fmt.Errorf("%s: role %s: %w", cmdName, pqRegRoleNames[role], err)
+		} else if done {
+			fmt.Printf("Role %-8s already registered with this key, skipped\n", pqRegRoleNames[role])
+			continue
+		}
 		msg := pqBuildPopMsg(chainID.Uint64(), validator, role, targetEpoch, pkHash)
 		sig, ok := pqsig.MLDSA65Sign(seed, msg)
 		if !ok {
-			return fmt.Errorf("pq-register --send: ML-DSA-65 sign failed for role %d", role)
+			return fmt.Errorf("%s: ML-DSA-65 sign failed for role %d", cmdName, role)
 		}
 
 		data := pqRegisterCalldata(uint8(role), pk, sig)
+		gasLimit := ctx.Uint64(pqGasLimitFlag.Name)
+		if gasLimit == 0 {
+			est, err := client.EstimateGas(bg, ethereum.CallMsg{From: validator, To: &pqRoleRegistryAddr, Data: data})
+			if err != nil {
+				return fmt.Errorf("%s: estimate gas for role %s (pass --gas-limit to set it by hand): %w",
+					cmdName, pqRegRoleNames[role], err)
+			}
+			gasLimit = pqGasLimit(est, 0)
+			fmt.Printf("Role %-8s estimated gas %d, gas limit %d\n", pqRegRoleNames[role], est, gasLimit)
+		}
+		if err := pqCheckFeeCap(gasPrice, gasLimit, feeCap); err != nil {
+			return fmt.Errorf("%s: role %s: %w", cmdName, pqRegRoleNames[role], err)
+		}
+		fmt.Printf("Role %-8s fee up to %s XDC\n", pqRegRoleNames[role], pqFormatXDC(pqTxFee(gasPrice, gasLimit)))
+		if dryRun {
+			fmt.Printf("Role %-8s would be sent as nonce %d\n", pqRegRoleNames[role], nonce)
+			nonce++
+			continue
+		}
+
 		tx := types.NewTx(&types.LegacyTx{
 			Nonce:    nonce,
 			To:       &pqRoleRegistryAddr,
@@ -461,42 +689,53 @@ func pqSendRegistrations(ctx *cli.Context, validator common.Address) error {
 		})
 		signed, err := ks.SignTx(acct, tx, chainID)
 		if err != nil {
-			return fmt.Errorf("pq-register --send: sign tx role %d: %w", role, err)
+			return fmt.Errorf("%s: sign tx role %d: %w", cmdName, role, err)
 		}
 		if err := client.SendTransaction(bg, signed); err != nil {
-			return fmt.Errorf("pq-register --send: send tx role %d (%s): %w",
-				role, pqRegRoleNames[role], err)
+			return fmt.Errorf("%s: send tx role %d (%s): %w",
+				cmdName, role, pqRegRoleNames[role], err)
 		}
 		fmt.Printf("Role %-8s tx sent: %s (nonce=%d)\n", pqRegRoleNames[role], signed.Hash().Hex(), nonce)
 		nonce++
 
-		// Wait for receipt.
-		receipt, err := waitMined(bg, client, signed.Hash())
+		// Wait for the receipt, for at most pqReceiptTimeout.
+		receipt, err := waitMined(bg, client, signed.Hash(), pqReceiptInterval, pqReceiptTimeout)
 		if err != nil {
-			return fmt.Errorf("pq-register --send: wait receipt role %d: %w", role, err)
+			return fmt.Errorf("%s: wait receipt role %d: %w", cmdName, role, err)
 		}
 		if receipt.Status != types.ReceiptStatusSuccessful {
-			return fmt.Errorf("pq-register --send: role %d tx %s reverted", role, signed.Hash().Hex())
+			return fmt.Errorf("%s: role %d tx %s reverted", cmdName, role, signed.Hash().Hex())
 		}
 		fmt.Printf("Role %-8s confirmed in block %d\n", pqRegRoleNames[role], receipt.BlockNumber.Uint64())
 	}
+	if dryRun {
+		fmt.Println("\nDry run done. Rerun with --send to register.")
+		return nil
+	}
 
-	// Run pq-check to confirm all three roles are MATCH.
+	// Run pq-check to confirm all three roles are MATCH in the target epoch.
 	fmt.Println("\nRunning pq-check...")
-	return pqCheck(ctx)
+	return pqCheckRegistry(client, validator, targetEpoch, pk)
 }
 
-// waitMined polls for a transaction receipt with a simple backoff.
-func waitMined(ctx context.Context, client *ethclient.Client, hash common.Hash) (*types.Receipt, error) {
+// waitMined polls for the receipt of hash every interval until it exists, ctx ends or
+// timeout passes. A transaction that was dropped from the pool never gets a receipt,
+// so the wait is bounded and the error names the transaction.
+func waitMined(ctx context.Context, client pqRegistryClient, hash common.Hash, interval, timeout time.Duration) (*types.Receipt, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var lastErr error
 	for {
 		r, err := client.TransactionReceipt(ctx, hash)
 		if err == nil {
 			return r, nil
 		}
+		lastErr = err
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
+			return nil, fmt.Errorf("no receipt for %s after %s (the transaction may have been dropped or is still pending; last error: %v)",
+				hash.Hex(), timeout, lastErr)
+		case <-time.After(interval):
 		}
 	}
 }
@@ -531,13 +770,18 @@ func pqCheck(ctx *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	localHash := hex.EncodeToString(crypto.Keccak256(pk))
-
 	client, err := ethclient.Dial(rpcURL)
 	if err != nil {
 		return fmt.Errorf("pq-check: dial %s: %w", rpcURL, err)
 	}
 	defer client.Close()
+	return pqCheckRegistry(client, validator, epoch, pk)
+}
+
+// pqCheckRegistry prints, for each role, whether the registry holds pk for validator
+// in epoch.
+func pqCheckRegistry(client pqRegistryClient, validator common.Address, epoch uint64, pk []byte) error {
+	localHash := hex.EncodeToString(crypto.Keccak256(pk))
 
 	for _, role := range []uint64{pqRegRoleSeal, pqRegRoleVote, pqRegRoleTimeout} {
 		name := pqRegRoleNames[role]
