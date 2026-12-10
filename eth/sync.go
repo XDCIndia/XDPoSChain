@@ -424,21 +424,12 @@ func (pm *ProtocolManager) synchronise(peer *peer) error {
 	if atomic.LoadUint32(&pm.snapSync) == 1 {
 		// Fast sync was explicitly requested, and explicitly granted
 		mode = downloader.FastSync
-	} else if currentBlock.Number.Sign() == 0 && pm.blockchain.CurrentSnapBlock().Number.Sign() > 0 {
-		// The database seems empty as the current block is the genesis. Yet the fast
-		// block is ahead, so fast sync was enabled for this node at a certain point.
-		// The only scenario where this can happen is if the user manually (or via a
-		// bad block) rolled back a fast sync node below the sync point. In this case
-		// however it's safe to reenable fast sync.
-		//
-		// A rewind of a full node can leave the same markers behind, so this switches
-		// a node configured for full sync to fast sync: warn, since the blocks below
-		// the pivot are then stored without being executed.
-		log.Warn("[synchronise] Head block is at genesis but the snap head (highest block with stored body and receipts) is ahead: this node was likely rolled back to a block without state, re-enabling fast sync",
-			"snapHead", pm.blockchain.CurrentSnapBlock().Number)
-		atomic.StoreUint32(&pm.snapSync, 1)
-		mode = downloader.FastSync
 	}
+	// Auto-switch to fast sync removed: fast-sync state download requires snap/1 peers
+	// that this network's xOneRS/GP5 nodes do not serve.  When head==genesis but the
+	// snap marker is ahead (caused by a debug.setHead exposing a state gap), proceed
+	// with full sync so the node re-executes blocks from genesis rather than stalling
+	// on trie-node downloads that will never complete.
 
 	if mode == downloader.FastSync {
 		// Make sure the peer's total difficulty we are synchronizing is higher.
