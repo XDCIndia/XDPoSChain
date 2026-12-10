@@ -135,13 +135,17 @@ func TestUncleHash(t *testing.T) {
 }
 
 func TestHeaderSanityCheckExtraSize(t *testing.T) {
+	if MaxHeaderExtraSize != 204800 {
+		t.Fatalf("MaxHeaderExtraSize = %d, want 204800 (200 KiB)", MaxHeaderExtraSize)
+	}
 	tests := []struct {
 		name    string
 		extra   []byte
 		wantErr bool
 	}{
-		{name: "limit", extra: bytes.Repeat([]byte{0x01}, maxHeaderByteFieldSize)},
-		{name: "over limit", extra: bytes.Repeat([]byte{0x01}, maxHeaderByteFieldSize+1), wantErr: true},
+		{name: "classical V2 limit plus one", extra: bytes.Repeat([]byte{0x01}, 20*1024+1)},
+		{name: "limit", extra: bytes.Repeat([]byte{0x01}, MaxHeaderExtraSize)},
+		{name: "over limit", extra: bytes.Repeat([]byte{0x01}, MaxHeaderExtraSize+1), wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -207,7 +211,7 @@ func TestBlockSanityCheckUncleExtraSize(t *testing.T) {
 		Uncles: []*Header{{
 			Difficulty: big.NewInt(1),
 			Number:     big.NewInt(1),
-			Extra:      bytes.Repeat([]byte{0x01}, maxHeaderByteFieldSize+1),
+			Extra:      bytes.Repeat([]byte{0x01}, MaxHeaderExtraSize+1),
 		}},
 	})
 
@@ -218,7 +222,7 @@ func TestBlockSanityCheckUncleExtraSize(t *testing.T) {
 
 func TestSanityCheckHeadersExtraSize(t *testing.T) {
 	headers := []*Header{{
-		Extra: bytes.Repeat([]byte{0x01}, maxHeaderByteFieldSize+1),
+		Extra: bytes.Repeat([]byte{0x01}, MaxHeaderExtraSize+1),
 	}}
 
 	if err := SanityCheckHeaders(headers); err == nil {

@@ -414,7 +414,7 @@ func testSendTransactions(t *testing.T, protocol int) {
 func TestBlockBodiesDataSanityCheckUncleExtraSize(t *testing.T) {
 	request := blockBodiesData{{
 		Uncles: []*types.Header{{
-			Extra: bytes.Repeat([]byte{0x01}, 20*1024+1),
+			Extra: bytes.Repeat([]byte{0x01}, types.MaxHeaderExtraSize+1),
 		}},
 	}}
 
@@ -425,7 +425,7 @@ func TestBlockBodiesDataSanityCheckUncleExtraSize(t *testing.T) {
 
 func TestBlockHeadersDataSanityCheckExtraSize(t *testing.T) {
 	headers := []*types.Header{{
-		Extra: bytes.Repeat([]byte{0x01}, 20*1024+1),
+		Extra: bytes.Repeat([]byte{0x01}, types.MaxHeaderExtraSize+1),
 	}}
 
 	if err := types.SanityCheckHeaders(headers); err == nil {

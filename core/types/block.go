@@ -153,13 +153,19 @@ func (h *Header) HashNoValidator() common.Hash {
 
 var headerSize = common.StorageSize(reflect.TypeOf(Header{}).Size())
 
+// maxHeaderByteFieldSize caps the validators, validator and penalties fields.
 const maxHeaderByteFieldSize = 20 * 1024
 
-func checkHeaderByteFieldSize(name string, size int) error {
-	if size <= maxHeaderByteFieldSize {
+// MaxHeaderExtraSize caps the extra field: 200 KiB (204,800 bytes), the XDPoS
+// V2 extra cap (utils.MaxV2ExtraSize), so a V2 header whose QC holds up to 60
+// hybrid ML-DSA-65 signatures is not dropped before consensus decodes it.
+const MaxHeaderExtraSize = 200 * 1024
+
+func checkHeaderByteFieldSize(name string, size, limit int) error {
+	if size <= limit {
 		return nil
 	}
-	return fmt.Errorf("too large block %s: size %d exceeds limit %d", name, size, maxHeaderByteFieldSize)
+	return fmt.Errorf("too large block %s: size %d exceeds limit %d", name, size, limit)
 }
 
 // Size returns the approximate memory used by all internal contents. It is used
@@ -186,15 +192,16 @@ func (h *Header) SanityCheck() error {
 		}
 	}
 	for _, field := range []struct {
-		name string
-		size int
+		name  string
+		size  int
+		limit int
 	}{
-		{name: "extradata", size: len(h.Extra)},
-		{name: "validators", size: len(h.Validators)},
-		{name: "validator", size: len(h.Validator)},
-		{name: "penalties", size: len(h.Penalties)},
+		{name: "extradata", size: len(h.Extra), limit: MaxHeaderExtraSize},
+		{name: "validators", size: len(h.Validators), limit: maxHeaderByteFieldSize},
+		{name: "validator", size: len(h.Validator), limit: maxHeaderByteFieldSize},
+		{name: "penalties", size: len(h.Penalties), limit: maxHeaderByteFieldSize},
 	} {
-		if err := checkHeaderByteFieldSize(field.name, field.size); err != nil {
+		if err := checkHeaderByteFieldSize(field.name, field.size, field.limit); err != nil {
 			return err
 		}
 	}

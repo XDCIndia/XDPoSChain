@@ -72,14 +72,21 @@ func CompareSignersLists(list1 []common.Address, list2 []common.Address) bool {
 	return slices.Equal(l1, l2)
 }
 
+// MaxV2ExtraSize is the longest extra field a V2 header may carry: 200 KiB
+// (204,800 bytes). 20 KiB held a QC of at most 6 hybrid ML-DSA-65 signatures;
+// 200 KiB holds up to 60. types.MaxHeaderExtraSize must stay at least this
+// large.
+const MaxV2ExtraSize = 200 * 1024
+
 // Decode extra fields for consensus version >= 2 (XDPoS 2.0 and future versions)
 func DecodeBytesExtraFields(b []byte, val interface{}) error {
 	if len(b) == 0 {
 		return errors.New("extra field is 0 length")
 	}
-	// Prevent payload attack, limit the size of extra field to 20k bytes.
-	// Normal Extrafield payload is less than 7k bytes.
-	if len(b) > 20*1024 {
+	// Prevent payload attack, limit the size of the extra field. A classical
+	// extra field is less than 7k bytes; a hybrid QC is about 3.4k bytes per
+	// signature.
+	if len(b) > MaxV2ExtraSize {
 		return errors.New("extra field is too long")
 	}
 
