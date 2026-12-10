@@ -72,18 +72,18 @@ type ChainConfig struct {
 	ByzantiumBlock      *big.Int `json:"byzantiumBlock,omitempty"`      // Byzantium switch block (nil = no fork, 0 = already on byzantium)
 	ConstantinopleBlock *big.Int `json:"constantinopleBlock,omitempty"` // Constantinople switch block (nil = no fork, 0 = already activated)
 
-	PetersburgBlock *big.Int `json:"petersburgBlock,omitempty"`
-	IstanbulBlock   *big.Int `json:"istanbulBlock,omitempty"`
-	BerlinBlock     *big.Int `json:"berlinBlock,omitempty"`
-	LondonBlock     *big.Int `json:"londonBlock,omitempty"`
-	MergeBlock      *big.Int `json:"mergeBlock,omitempty"`
-	ShanghaiBlock   *big.Int `json:"shanghaiBlock,omitempty"`
-	EIP1559Block    *big.Int `json:"eip1559Block,omitempty"`
-	CancunBlock     *big.Int `json:"cancunBlock,omitempty"`
-	PragueBlock     *big.Int `json:"pragueBlock,omitempty"`
-	OsakaBlock      *big.Int `json:"osakaBlock,omitempty"`
-	AmsterdamBlock  *big.Int `json:"amsterdamBlock,omitempty"`
-	PQBlock         *big.Int `json:"pqBlock,omitempty"`         // PQ precompile activation (0x0113, 0x0115)
+	PetersburgBlock  *big.Int `json:"petersburgBlock,omitempty"`
+	IstanbulBlock    *big.Int `json:"istanbulBlock,omitempty"`
+	BerlinBlock      *big.Int `json:"berlinBlock,omitempty"`
+	LondonBlock      *big.Int `json:"londonBlock,omitempty"`
+	MergeBlock       *big.Int `json:"mergeBlock,omitempty"`
+	ShanghaiBlock    *big.Int `json:"shanghaiBlock,omitempty"`
+	EIP1559Block     *big.Int `json:"eip1559Block,omitempty"`
+	CancunBlock      *big.Int `json:"cancunBlock,omitempty"`
+	PragueBlock      *big.Int `json:"pragueBlock,omitempty"`
+	OsakaBlock       *big.Int `json:"osakaBlock,omitempty"`
+	AmsterdamBlock   *big.Int `json:"amsterdamBlock,omitempty"`
+	PQBlock          *big.Int `json:"pqBlock,omitempty"`          // PQ precompile activation (0x0113, 0x0115)
 	PQConsensusBlock *big.Int `json:"pqConsensusBlock,omitempty"` // Hybrid seal switch block
 
 	TIP2019Block                *big.Int `json:"tip2019Block,omitempty"`
@@ -1023,7 +1023,7 @@ func (c *ChainConfig) GatherForks() []uint64 {
 // ActiveForks returns the list of active forks at the given block height.
 // The returned list is sorted in ascending ASCII order.
 func (c *ChainConfig) ActiveForks(block *big.Int) []string {
-	activeForks := make([]string, 0, 39)
+	activeForks := make([]string, 0, 41)
 	if c.IsAmsterdam(block) {
 		activeForks = append(activeForks, "Amsterdam")
 	}
@@ -1074,6 +1074,12 @@ func (c *ChainConfig) ActiveForks(block *big.Int) []string {
 	}
 	if c.IsOsaka(block) {
 		activeForks = append(activeForks, "Osaka")
+	}
+	if c.IsPQBlock(block) {
+		activeForks = append(activeForks, "PQ")
+	}
+	if c.IsPQConsensus(block) {
+		activeForks = append(activeForks, "PQConsensus")
 	}
 	if c.IsPetersburg(block) {
 		activeForks = append(activeForks, "Petersburg")

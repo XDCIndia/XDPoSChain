@@ -152,10 +152,10 @@ const (
 	TxValueCost2780 uint64 = 6000  // cost of the balance write to the recipient
 
 	// Storage access repricing (EIP-8038).
-	ColdStorageAccessAmsterdam    uint64 = 2100  // COLD_STORAGE_ACCESS: cold touch of a storage slot
-	WarmStorageAccessAmsterdam    uint64 = 100   // WARM_STORAGE_ACCESS: warm touch of a storage slot
-	StorageWriteAmsterdam         uint64 = 10000 // STORAGE_WRITE: surcharge for first-time write to a storage slot
-	StorageClearRefundAmsterdam   uint64 = 11616 // STORAGE_CLEAR_REFUND: refund for clearing a storage slot
+	ColdStorageAccessAmsterdam  uint64 = 2100  // COLD_STORAGE_ACCESS: cold touch of a storage slot
+	WarmStorageAccessAmsterdam  uint64 = 100   // WARM_STORAGE_ACCESS: warm touch of a storage slot
+	StorageWriteAmsterdam       uint64 = 10000 // STORAGE_WRITE: surcharge for first-time write to a storage slot
+	StorageClearRefundAmsterdam uint64 = 11616 // STORAGE_CLEAR_REFUND: refund for clearing a storage slot
 
 	// In EIP-2200: SstoreResetGas was 5000.
 	// In EIP-2929: SstoreResetGas was changed to '5000 - COLD_SLOAD_COST'.

@@ -306,7 +306,7 @@
     "jsonKey": "tipEpochHalvingBlock",
     "backfillSet": "builtin",
     "xdcSpecific": true,
-    "forkOrder": 34,
+    "forkOrder": 35,
     "forkOrderOptional": true
   },
   {
@@ -314,7 +314,23 @@
     "jsonKey": "tipProportionalRewardBlock",
     "backfillSet": "builtin",
     "xdcSpecific": true,
-    "forkOrder": 35,
+    "forkOrder": 36,
+    "forkOrderOptional": true
+  },
+  {
+    "name": "PQBlock",
+    "jsonKey": "pqBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true,
+    "forkOrder": 34,
+    "forkOrderOptional": true
+  },
+  {
+    "name": "PQConsensusBlock",
+    "jsonKey": "pqConsensusBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true,
+    "forkOrder": 37,
     "forkOrderOptional": true
   },
   {

@@ -270,6 +270,20 @@ var generatedChainConfigBuiltInBackfillForkBlockFields = []chainConfigBigIntFiel
 		get:         func(c *ChainConfig) *big.Int { return c.TIPProportionalRewardBlock },
 		bind:        func(c *ChainConfig) **big.Int { return &c.TIPProportionalRewardBlock },
 	},
+	{
+		name:        "PQBlock",
+		jsonKey:     "pqBlock",
+		xdcSpecific: true,
+		get:         func(c *ChainConfig) *big.Int { return c.PQBlock },
+		bind:        func(c *ChainConfig) **big.Int { return &c.PQBlock },
+	},
+	{
+		name:        "PQConsensusBlock",
+		jsonKey:     "pqConsensusBlock",
+		xdcSpecific: true,
+		get:         func(c *ChainConfig) *big.Int { return c.PQConsensusBlock },
+		bind:        func(c *ChainConfig) **big.Int { return &c.PQConsensusBlock },
+	},
 }
 
 var generatedChainConfigForkOrderFieldDefs = []struct {
@@ -439,11 +453,19 @@ var generatedChainConfigForkOrderFieldDefs = []struct {
 		required: true,
 	},
 	{
+		name:     "PQBlock",
+		optional: alwaysOptionalChainConfigForkOrderField,
+	},
+	{
 		name:     "TIPEpochHalvingBlock",
 		optional: alwaysOptionalChainConfigForkOrderField,
 	},
 	{
 		name:     "TIPProportionalRewardBlock",
+		optional: alwaysOptionalChainConfigForkOrderField,
+	},
+	{
+		name:     "PQConsensusBlock",
 		optional: alwaysOptionalChainConfigForkOrderField,
 	},
 }
