@@ -641,7 +641,12 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 
 	// Combine top-level new-account state gas (from chargeCallRecipientEIP2780)
 	// with the EVM-accumulated state gas from SSTORE/CREATE opcode executions.
-	stateGasUsed += st.evm.StateGasAccumulator
+	// GP5 ExitRevert semantics: a reverted call frame contributes zero state gas.
+	if vmerr == nil {
+		stateGasUsed += st.evm.StateGasAccumulator
+	} else {
+		stateGasUsed = 0
+	}
 
 	return &ExecutionResult{
 		UsedGas:    st.gasUsed(),
