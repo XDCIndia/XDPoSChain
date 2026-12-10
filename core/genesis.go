@@ -353,6 +353,12 @@ func builtInGenesisByHash(hash common.Hash) *Genesis {
 		return DefaultTestnetGenesisBlock()
 	case params.DevnetGenesisHash:
 		return DefaultDevnetGenesisBlock()
+	case params.QNet5051GenesisHash:
+		// pq5051 devnet: return a minimal Genesis whose Config supplies the
+		// fork-activation fields (AmsterdamBlock, PQBlock) that were absent
+		// from the original genesis.json.  BackfillMissingFieldsFrom fills
+		// only nil fields in the stored config, so stored values are preserved.
+		return &Genesis{Config: params.QNet5051BackfillConfig}
 	default:
 		return nil
 	}

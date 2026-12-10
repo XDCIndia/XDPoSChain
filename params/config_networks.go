@@ -50,9 +50,10 @@ var (
 )
 
 var (
-	MainnetGenesisHash = common.HexToHash("0x4a9d748bd78a8d0385b67788c2435dcdb914f98a96250b68863a1f8b7642d6b1") // XDC Mainnet genesis hash to enforce below configs on
-	TestnetGenesisHash = common.HexToHash("0xbdea512b4f12ff1135ec92c00dc047ffb93890c2ea1aa0eefe9b013d80640075") // XDC Testnet genesis hash to enforce below configs on
-	DevnetGenesisHash  = common.HexToHash("0x50e63112ebf55bba9115ea875eedc3f6c62b42440d23786323e2678a9848b7ac") // XDC Devnet genesis hash to enforce below configs on
+	MainnetGenesisHash  = common.HexToHash("0x4a9d748bd78a8d0385b67788c2435dcdb914f98a96250b68863a1f8b7642d6b1") // XDC Mainnet genesis hash to enforce below configs on
+	TestnetGenesisHash  = common.HexToHash("0xbdea512b4f12ff1135ec92c00dc047ffb93890c2ea1aa0eefe9b013d80640075") // XDC Testnet genesis hash to enforce below configs on
+	DevnetGenesisHash   = common.HexToHash("0x50e63112ebf55bba9115ea875eedc3f6c62b42440d23786323e2678a9848b7ac") // XDC Devnet genesis hash to enforce below configs on
+	QNet5051GenesisHash = common.HexToHash("0xcffb1130d4226cb6864ae75ad61e6990a8266bd2051127dc426fa620cf5303e6") // pq5051 devnet genesis hash — backfill source for AmsterdamBlock
 )
 
 var (
@@ -926,4 +927,15 @@ var (
 	}
 
 	TestRules = TestChainConfig.Rules(new(big.Int))
+
+	// QNet5051BackfillConfig is a minimal chain config used only as a backfill
+	// source for the pq5051 devnet (genesis hash QNet5051GenesisHash).  It
+	// carries the fork activations that were absent from the original genesis.json
+	// so that BackfillMissingFieldsFrom fills them in when the stored config is
+	// loaded.  All other fields are intentionally nil — the stored values win.
+	QNet5051BackfillConfig = &ChainConfig{
+		ChainID:        big.NewInt(5051),
+		AmsterdamBlock: big.NewInt(1750),
+		PQBlock:        big.NewInt(1801),
+	}
 )
