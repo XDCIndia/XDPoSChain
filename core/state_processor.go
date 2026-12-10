@@ -244,7 +244,28 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, tra
 		}
 		statedb.SetTxContext(tx.Hash(), i)
 
+		// Amsterdam (EIP-8037): sign and empty tx receipts must carry the
+		// 2D-adjusted cumulative gas (max(exec,state)) as CumulativeGasUsed,
+		// matching GP5's gp.Used() = max(cumulativeExecution, cumulativeState).
+		// *usedGas holds the scalar sum of EVM gas which exceeds the 2D max
+		// when stateGas > 0.  Briefly set *usedGas to the adjusted value so
+		// ApplySignTransaction / ApplyEmptyTransaction pick it up, then restore.
+		// Sign and empty routes never modify *usedGas, so the restore is safe.
+		var savedUsedGas uint64
+		var adjustedForReceipt bool
+		if amsterdam {
+			switch routeTransaction(p.config, blockNumber, tx) {
+			case routeSign, routeEmpty:
+				savedUsedGas = *usedGas
+				*usedGas = dims.BlockGasUsed(*usedGas)
+				adjustedForReceipt = true
+			}
+		}
+
 		receipt, gas, peakGas, txStateGas, tokenFeeUsed, err := ApplyTransactionWithEVM(msg, gp, statedb, blockNumber, blockHash, tx, usedGas, evm, balanceFee)
+		if adjustedForReceipt {
+			*usedGas = savedUsedGas
+		}
 		if err != nil {
 			return nil, nil, 0, fmt.Errorf("could not apply tx %d [%v]: %w", i, tx.Hash().Hex(), err)
 		}
@@ -391,7 +412,22 @@ func (p *StateProcessor) ProcessBlockNoValidator(cBlock *CalculatedBlock, stated
 		}
 		statedb.SetTxContext(tx.Hash(), i)
 
+		// Amsterdam: same sign/empty receipt cumulative fix as in Process.
+		var savedUsedGas uint64
+		var adjustedForReceipt bool
+		if amsterdam {
+			switch routeTransaction(p.config, blockNumber, tx) {
+			case routeSign, routeEmpty:
+				savedUsedGas = *usedGas
+				*usedGas = dims.BlockGasUsed(*usedGas)
+				adjustedForReceipt = true
+			}
+		}
+
 		receipt, gas, peakGas, txStateGas, tokenFeeUsed, err := ApplyTransactionWithEVM(msg, gp, statedb, blockNumber, blockHash, tx, usedGas, evm, balanceFee)
+		if adjustedForReceipt {
+			*usedGas = savedUsedGas
+		}
 		if err != nil {
 			return nil, nil, 0, err
 		}

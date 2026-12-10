@@ -90,3 +90,78 @@ func TestAmsterdamBlockGasUsed5051(t *testing.T) {
 		t.Fatalf("block gas used %d is not below the receipt sum %d: the transactions carry no state gas, the test proves nothing", full, sum)
 	}
 }
+
+// TestAmsterdamSignTxReceiptCumulativeGasIsAdjusted checks that in an Amsterdam
+// block containing a state-heavy EVM tx followed by a sign tx (to
+// BlockSignersBinary), the sign tx receipt carries the 2D-adjusted
+// CumulativeGasUsed (max(exec,state)), not the scalar EVM gas total.
+//
+// Without the fix in state_processor.go, the sign tx receipt would mirror the
+// EVM tx's raw cumulative gas (exec+state), causing a receiptsRoot mismatch
+// against GP5 (which uses gp.Used() = max(cumulativeExec, cumulativeState)).
+// This is the regression that produced the dfd6a393 vs 5933fa41 divergence on
+// block 65,656 of the live 5051 chain.
+func TestAmsterdamSignTxReceiptCumulativeGasIsAdjusted(t *testing.T) {
+	t.Parallel()
+
+	config := params.TestChainConfig.Clone()
+	setXinFinForksToFuture(config, big.NewInt(0))
+	config.PragueBlock = big.NewInt(0)
+	config.OsakaBlock = big.NewInt(0)
+	config.AmsterdamBlock = big.NewInt(0)
+
+	key, _ := crypto.HexToECDSA("b71c71a67e1177ad4e901695e1b4b9ee17ae16c6668d313eac2f96dbcda3f291")
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	gspec := &Genesis{
+		Config:   config,
+		GasLimit: 60_000_000,
+		Alloc:    types.GenesisAlloc{sender: {Balance: new(big.Int).Mul(big.NewInt(1e18), big.NewInt(1e6))}},
+	}
+	blockchain, err := NewBlockChain(rawdb.NewMemoryDatabase(), nil, gspec, noopConsensusEngine{}, vm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blockchain.Stop()
+
+	signer := types.LatestSigner(config)
+	// Nonce 0: contract creation with PUSH1 1 PUSH1 0 SSTORE STOP — generates stateGas.
+	evmTx, err := types.SignTx(
+		types.NewContractCreation(0, new(big.Int), 2_000_000, big.NewInt(1e11), []byte{0x60, 0x01, 0x60, 0x00, 0x55, 0x00}),
+		signer, key,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nonce 1: sign tx to BlockSignersBinary — TIPSigningBlock=0 so this routes
+	// through ApplySignTransaction, not the EVM.
+	signTx, err := types.SignTx(
+		types.NewTransaction(1, common.BlockSignersBinary, new(big.Int), 200_000, big.NewInt(1e11), nil),
+		signer, key,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	block := GenerateBadBlock(t, gspec.ToBlock(), noopConsensusEngine{}, types.Transactions{evmTx, signTx}, config)
+	processor := NewStateProcessor(config, blockchain, noopConsensusEngine{})
+
+	state1, _ := blockchain.State()
+	receipts, _, blockGasUsed, err := processor.Process(block, state1, nil, vm.Config{}, map[common.Address]*big.Int{})
+	if err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if len(receipts) != 2 {
+		t.Fatalf("expected 2 receipts, got %d", len(receipts))
+	}
+	evmCumGas := receipts[0].CumulativeGasUsed
+	signCumGas := receipts[1].CumulativeGasUsed
+
+	// Confirm the EVM tx carries state gas so the test is meaningful.
+	if blockGasUsed >= evmCumGas {
+		t.Fatalf("block gas %d is not below EVM cumulative %d: state gas not being tracked, test proves nothing", blockGasUsed, evmCumGas)
+	}
+	// The sign tx receipt must reflect the 2D-adjusted gas, not the raw EVM total.
+	if signCumGas != blockGasUsed {
+		t.Fatalf("sign tx receipt CumulativeGasUsed = %d, want 2D-adjusted block gas %d (EVM total was %d)", signCumGas, blockGasUsed, evmCumGas)
+	}
+}

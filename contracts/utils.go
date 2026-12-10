@@ -103,8 +103,14 @@ func CreateTransactionSign(chainConfig *params.ChainConfig, pool *txpool.TxPool,
 		// Generate random private key and save into chaindb.
 		exist := rawdb.HasRandomize(chainDb)
 
+		// V1 randomize transactions (setSecret / setOpening to 0x90) are only
+		// used by XDPoS v1.  Under v2, the round-based BFT leader selection does
+		// not read the randomize contract, so skip them from the v2 switch block.
+		isV2 := chainConfig.XDPoS.V2 != nil && chainConfig.XDPoS.V2.SwitchBlock != nil &&
+			blockNumber > chainConfig.XDPoS.V2.SwitchBlock.Uint64()
+
 		// Set secret for randomize.
-		if !exist && checkNumber > 0 && common.EpocBlockSecret <= checkNumber && common.EpocBlockOpening > checkNumber {
+		if !isV2 && !exist && checkNumber > 0 && common.EpocBlockSecret <= checkNumber && common.EpocBlockOpening > checkNumber {
 			// Only process when private key empty in state db.
 			// Save randomize key into state db.
 			randomizeKeyValue := RandStringByte(32)
@@ -130,7 +136,7 @@ func CreateTransactionSign(chainConfig *params.ChainConfig, pool *txpool.TxPool,
 		}
 
 		// Set opening for randomize.
-		if exist && checkNumber > 0 && common.EpocBlockOpening <= checkNumber && common.EpocBlockRandomize >= checkNumber {
+		if !isV2 && exist && checkNumber > 0 && common.EpocBlockOpening <= checkNumber && common.EpocBlockRandomize >= checkNumber {
 			randomizeKeyValue, err := rawdb.ReadRandomize(chainDb)
 			if err != nil {
 				log.Error("Fail to get randomize key from state db.", "error", err)

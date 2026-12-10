@@ -571,3 +571,76 @@ func TestCreateTransactionSignUsesPendingNonce(t *testing.T) {
 		t.Fatalf("newly added sign tx nonce mismatch: got %d, want 1", got)
 	}
 }
+
+// TestCreateTransactionSignSkipsRandomizeUnderV2 verifies that randomize txs
+// (setSecret / setOpening to 0x90) are suppressed when the block is in the
+// XDPoS v2 era (blockNumber > V2.SwitchBlock), while the block-sign tx to
+// 0x89 is always submitted.  Regression test for the isV2 guard added in
+// contracts/utils.go.
+//
+// Epoch=900, V2.SwitchBlock=900 (from TestXDPoSMockChainConfig).
+// Block 800:  checkNumber=800, in EpocBlockSecret range [800,850), V1 → sends secret tx.
+// Block 1700: checkNumber=800, same range, V2 (1700>900)             → skips it.
+func TestCreateTransactionSignSkipsRandomizeUnderV2(t *testing.T) {
+	t.Parallel()
+
+	password := "test-pass"
+	ks := keystore.NewKeyStore(t.TempDir(), keystore.LightScryptN, keystore.LightScryptP)
+	account, err := ks.ImportECDSA(acc1Key, password)
+	if err != nil {
+		t.Fatalf("failed to import account: %v", err)
+	}
+	if err := ks.Unlock(account, password); err != nil {
+		t.Fatalf("failed to unlock: %v", err)
+	}
+	manager := accounts.NewManager(nil, ks)
+	defer manager.Close()
+
+	chainConfig := params.TestXDPoSMockChainConfig
+
+	tests := []struct {
+		name     string
+		blockNum uint64
+		wantLen  int
+		wantTo   []common.Address
+	}{
+		{
+			name:    "v1_secret_range_sends_randomize",
+			blockNum: 800,
+			wantLen: 2,
+			wantTo:  []common.Address{common.BlockSignersBinary, common.RandomizeSMCBinary},
+		},
+		{
+			name:    "v2_secret_range_skips_randomize",
+			blockNum: 1700,
+			wantLen: 1,
+			wantTo:  []common.Address{common.BlockSignersBinary},
+		},
+	}
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			subpool := &nonceGuardSubPool{}
+			pool, err := txpool.New(0, createTxSignTestChain{}, []txpool.SubPool{subpool})
+			if err != nil {
+				t.Fatalf("failed to create txpool: %v", err)
+			}
+			defer pool.Close()
+
+			block := types.NewBlockWithHeader(&types.Header{Number: new(big.Int).SetUint64(tc.blockNum)})
+			if err := CreateTransactionSign(chainConfig, pool, manager, block, rawdb.NewMemoryDatabase(), account.Address); err != nil {
+				t.Fatalf("CreateTransactionSign: %v", err)
+			}
+
+			if len(subpool.added) != tc.wantLen {
+				t.Fatalf("got %d txs in pool, want %d", len(subpool.added), tc.wantLen)
+			}
+			for i, want := range tc.wantTo {
+				if got := *subpool.added[i].To(); got != want {
+					t.Fatalf("tx[%d].To() = %s, want %s", i, got.Hex(), want.Hex())
+				}
+			}
+		})
+	}
+}
