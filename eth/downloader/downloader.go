@@ -996,7 +996,7 @@ func (d *Downloader) fetchHeaders(p *peerConnection, from uint64, pivot uint64) 
 	// that erroneously blames the leader for an invalid chain.  Fall back to
 	// sequential (non-skeleton) fetching when the peer count is too small to
 	// support concurrent fill workers; sequential is slower but never stalls.
-	skeleton := d.peers.Len() > 2 // Skeleton assembly phase or finishing up
+	skeleton := false // disabled: xOneRS/GP5 fill hashes diverge from pq5051 header decoding
 	request := time.Now()         // time of the last skeleton fetch request
 	timeout := time.NewTimer(0)   // timer to dump a non-responsive active peer
 	<-timeout.C                   // timeout channel should be initially empty
