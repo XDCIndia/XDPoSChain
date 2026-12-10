@@ -267,12 +267,14 @@ func (x *XDPoS_v2) verifyMsgSignature(signedHashToBeVerified common.Hash, signat
 		return false, signerAddress, errors.New("empty masternode list detected when verifying message signatures")
 	}
 
-	// For hybrid PQ seals the first 65 bytes carry the ECDSA part; truncate so
-	// crypto.Ecrecover and hasLowS always see a 65-byte slice.
-	ecSig := types.Signature(signature)
-	if len(ecSig) > 65 {
-		ecSig = ecSig[:65]
+	// A hybrid signature is never checked here: its ECDSA half signs another
+	// digest and its ML-DSA half must be checked too (see hybridSigner). In a
+	// classical epoch only a 65-byte signature is valid, so a longer one is not
+	// read as its first 65 bytes.
+	if len(signature) != 65 {
+		return false, signerAddress, utils.ErrInvalidSignature
 	}
+	ecSig := signature
 	// Recover the public key and the Ethereum address
 	pubkey, err := crypto.Ecrecover(signedHashToBeVerified.Bytes(), ecSig)
 	if err != nil {

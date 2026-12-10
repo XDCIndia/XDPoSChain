@@ -79,7 +79,7 @@ func (x *XDPoS_v2) onTimeoutPoolThresholdReached(blockChainReader consensus.Chai
 		Round:     timeoutRound,
 		GapNumber: gapNumber,
 	})
-	validSignatures, _, duplicates, err := x.verifyAllSignatures(signedTimeoutObj, signatures, epochInfo.Masternodes)
+	validSignatures, _, duplicates, err := x.verifyPoolSignatures(blockChainReader, pqRoleTimeout, gapNumber, signedTimeoutObj, x.timeoutMessage(timeoutRound, gapNumber), signatures, epochInfo.Masternodes)
 	if err != nil {
 		log.Warn("[onTimeoutPoolThresholdReached] some timeout signatures failed verification, continuing with valid subset", "error", err)
 	}

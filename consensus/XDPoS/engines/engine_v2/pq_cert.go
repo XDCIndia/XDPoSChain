@@ -5,6 +5,7 @@
 package engine_v2
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -111,6 +112,43 @@ func (x *XDPoS_v2) verifyRoleSignature(chain consensus.ChainReader, role, gap ui
 		return false, who, err
 	}
 	return slices.Contains(members, who), who, nil
+}
+
+// verifyPoolSignatures is verifyAllSignatures for the pooled votes or timeouts
+// (role) of the epoch of gap, digest being their legacy digest. In a hybrid
+// epoch every signature is checked on its own by hybridSigner with the role
+// keys of that epoch (the ECDSA half signs keccak256(M'), not digest), so one
+// bad signature drops only itself. Elsewhere it is verifyAllSignatures.
+func (x *XDPoS_v2) verifyPoolSignatures(chain consensus.ChainReader, role, gap uint64, digest common.Hash, msg []byte, sigs []types.Signature, members []common.Address) (valid []types.Signature, signers []common.Address, duplicates []common.Address, err error) {
+	index, hybrid := x.pqGapEpoch(gap)
+	if !hybrid {
+		return x.verifyAllSignatures(digest, sigs, members)
+	}
+	keys, err := x.pqKeysAt(chain, gap, index, role)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var errs []error
+	for i, sig := range sigs {
+		one, who, herr := hybridCertSigners(pqRoleNames[role], []types.Signature{sig}, digest, msg, keys)
+		if herr != nil {
+			errs = append(errs, fmt.Errorf("verify sig %d: %w", i, herr))
+			continue
+		}
+		if !slices.Contains(members, who[0]) {
+			errs = append(errs, fmt.Errorf("verify sig %d: signer %v not in masternodes", i, who[0]))
+			continue
+		}
+		if slices.Contains(signers, who[0]) {
+			if !slices.Contains(duplicates, who[0]) {
+				duplicates = append(duplicates, who[0])
+			}
+			continue
+		}
+		signers = append(signers, who[0])
+		valid = append(valid, one[0])
+	}
+	return valid, signers, duplicates, errors.Join(errs...)
 }
 
 // hybridQCSigners checks the signatures of qc in a hybrid epoch.
