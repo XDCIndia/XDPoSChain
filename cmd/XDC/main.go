@@ -60,6 +60,8 @@ var (
 		utils.IdentityFlag,
 		utils.UnlockedAccountFlag,
 		utils.PasswordFileFlag,
+		utils.PQKeyFileFlag,
+		utils.PQPasswordFileFlag,
 		utils.PeersAllowlistFlag,
 		utils.PeersDenylistFlag,
 		utils.BootnodesFlag,

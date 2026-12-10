@@ -400,6 +400,18 @@ var (
 		Category: flags.AccountCategory,
 	}
 
+	// PQ signing flags (chain 5051 hybrid block sealing).
+	PQKeyFileFlag = &cli.PathFlag{
+		Name:     "pq.keyfile",
+		Usage:    "Path to a pqkeystore JSON file (xone-pq-1) for hybrid ML-DSA-65 block signing",
+		Category: flags.AccountCategory,
+	}
+	PQPasswordFileFlag = &cli.PathFlag{
+		Name:     "pq.password",
+		Usage:    "Path to a file containing the password for --pq.keyfile",
+		Category: flags.AccountCategory,
+	}
+
 	// EVM settings
 	VMEnableDebugFlag = &cli.BoolFlag{
 		Name:     "vmdebug",
@@ -1774,6 +1786,25 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 			cfg.VMTrace = name
 			cfg.VMTraceJsonConfig = ctx.String(VMTraceJsonConfigFlag.Name)
 		}
+	}
+
+	// PQ signing config (chain 5051 hybrid sealing).
+	setPQSigningConfig(ctx, cfg)
+}
+
+// setPQSigningConfig reads --pq.keyfile and --pq.password from the CLI and
+// populates cfg.PQKeyFile / cfg.PQPassword. The password is read from the file
+// named by --pq.password; the plaintext value is never logged.
+func setPQSigningConfig(ctx *cli.Context, cfg *ethconfig.Config) {
+	if ctx.IsSet(PQKeyFileFlag.Name) {
+		cfg.PQKeyFile = ctx.String(PQKeyFileFlag.Name)
+	}
+	if ctx.IsSet(PQPasswordFileFlag.Name) {
+		pass, err := os.ReadFile(ctx.String(PQPasswordFileFlag.Name))
+		if err != nil {
+			Fatalf("Failed to read --pq.password file: %v", err)
+		}
+		cfg.PQPassword = strings.TrimRight(string(pass), "\n")
 	}
 }
 

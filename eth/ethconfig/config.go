@@ -131,4 +131,9 @@ type Config struct {
 
 	// RangeLimit restricts the maximum range (end - start) for range queries.
 	RangeLimit uint64 `toml:",omitempty"`
+
+	// PQKeyFile is the path to a pqkeystore JSON file (xone-pq-1 format) for
+	// hybrid block signing on chain 5051. PQPassword is the password to decrypt it.
+	PQKeyFile  string `toml:",omitempty"`
+	PQPassword string `toml:"-"` // never serialised
 }

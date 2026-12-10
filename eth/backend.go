@@ -51,6 +51,9 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/eth/gasprice"
 	"github.com/XinFinOrg/XDPoSChain/eth/hooks"
 	"github.com/XinFinOrg/XDPoSChain/eth/tracers"
+	"github.com/XinFinOrg/XDPoSChain/accounts/pqkeystore"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/engines/engine_v2"
+	"github.com/XinFinOrg/XDPoSChain/crypto/pqsig"
 	"github.com/XinFinOrg/XDPoSChain/ethdb"
 	"github.com/XinFinOrg/XDPoSChain/event"
 	"github.com/XinFinOrg/XDPoSChain/internal/ethapi"
@@ -58,6 +61,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/log"
 	"github.com/XinFinOrg/XDPoSChain/miner"
 	"github.com/XinFinOrg/XDPoSChain/node"
+	"os"
 	"github.com/XinFinOrg/XDPoSChain/p2p"
 	"github.com/XinFinOrg/XDPoSChain/p2p/enr"
 	"github.com/XinFinOrg/XDPoSChain/params"
@@ -628,6 +632,15 @@ func (e *Ethereum) StartStaking(local bool) error {
 			return fmt.Errorf("signer missing: %v", err)
 		}
 		XDPoS.Authorize(eb, wallet.SignHash)
+
+		// Load PQ signer if configured (chain 5051 hybrid signing).
+		if kf := e.config.PQKeyFile; kf != "" {
+			if XDPoS.EngineV2 != nil {
+				if err2 := e.setPQSigner(XDPoS.EngineV2, eb, kf, e.config.PQPassword); err2 != nil {
+					log.Error("PQ signer not loaded — node will produce classical seals only", "err", err2)
+				}
+			}
+		}
 	}
 	if local {
 		// If local (CPU) mining is started, we can disable the transaction rejection
@@ -747,4 +760,40 @@ func (e *Ethereum) GetXDCXLending() *XDCxlending.Lending {
 // LendingPool geth eth lending pool
 func (e *Ethereum) LendingPool() *legacypool.LendingPool {
 	return e.lendingPool
+}
+
+// setPQSigner loads a pqkeystore JSON file, decrypts it, and calls
+// AuthorizePQ on v2 so it signs with the ML-DSA-65 key on chain 5051.
+// Key bytes are never logged.
+func (e *Ethereum) setPQSigner(v2 *engine_v2.XDPoS_v2, signer common.Address, keyFile, password string) error {
+	raw, err := os.ReadFile(keyFile)
+	if err != nil {
+		return fmt.Errorf("pq keyfile: %w", err)
+	}
+	dk, err := pqkeystore.Decrypt(raw, password)
+	if err != nil {
+		return fmt.Errorf("pq keyfile: decrypt: %w", err)
+	}
+	if dk.Algorithm != 0x0002 {
+		return fmt.Errorf("pq keyfile: algorithm %#04x is not ML-DSA-65 (0x0002)", dk.Algorithm)
+	}
+	if len(dk.Seed) != pqsig.MLDSA65SeedSize {
+		return fmt.Errorf("pq keyfile: seed length %d, want %d", len(dk.Seed), pqsig.MLDSA65SeedSize)
+	}
+	var seed [pqsig.MLDSA65SeedSize]byte
+	copy(seed[:], dk.Seed)
+	for i := range dk.Seed {
+		dk.Seed[i] = 0
+	}
+	pk := pqsig.MLDSA65KeyFromSeed(seed)
+
+	v2.AuthorizePQ(pk, func(msg []byte) ([]byte, error) {
+		sig, ok := pqsig.MLDSA65Sign(seed, msg)
+		if !ok {
+			return nil, fmt.Errorf("MLDSA65Sign failed")
+		}
+		return sig, nil
+	})
+	engine_v2.LogPQSignerLoaded(signer, pk)
+	return nil
 }
