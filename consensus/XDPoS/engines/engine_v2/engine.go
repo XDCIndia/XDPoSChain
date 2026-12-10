@@ -706,7 +706,7 @@ func (x *XDPoS_v2) VerifySyncInfoMessage(chain consensus.ChainReader, syncInfo *
 		return false, nil
 	}
 
-	err := x.verifyQC(chain, syncInfo.HighestQuorumCert, nil)
+	err := x.verifyQC(chain, syncInfo.HighestQuorumCert, nil, true)
 	if err != nil {
 		log.Warn("[VerifySyncInfoMessage] SyncInfo message verification failed due to QC", "blockNum", syncInfo.HighestQuorumCert.ProposedBlockInfo.Number, "round", syncInfo.HighestQuorumCert.ProposedBlockInfo.Round, "error", err)
 		return false, err
@@ -934,7 +934,13 @@ func (x *XDPoS_v2) VerifyBlockInfo(blockChainReader consensus.ChainReader, block
 	return nil
 }
 
-func (x *XDPoS_v2) verifyQC(blockChainReader consensus.ChainReader, quorumCert *types.QuorumCert, parents []*types.Header) error {
+// verifyQC checks the signatures and the block info of a quorum certificate.
+//
+// fromPeer is set for a QC that did not arrive in a header (SyncInfo): in a hybrid
+// epoch it is then checked in full, with the ML-DSA halves under the Vote keys of
+// the epoch. For a QC in a header being imported the ML-DSA halves are checked in
+// import order by VerifyPQSeal, so only the ECDSA halves are checked here.
+func (x *XDPoS_v2) verifyQC(blockChainReader consensus.ChainReader, quorumCert *types.QuorumCert, parents []*types.Header, fromPeer bool) error {
 	if quorumCert == nil {
 		log.Warn("[verifyQC] QC is Nil")
 		return utils.ErrInvalidQC
@@ -964,10 +970,10 @@ func (x *XDPoS_v2) verifyQC(blockChainReader consensus.ChainReader, quorumCert *
 	var signatures []types.Signature
 	gap, epochIdx, hybrid := x.pqCertEpoch(epochInfo)
 	if hybrid {
-		signatures, err = x.hybridQCSigners(blockChainReader, quorumCert, gap, epochIdx, epochInfo.Masternodes, false)
+		signatures, err = x.hybridQCSigners(blockChainReader, quorumCert, gap, epochIdx, epochInfo.Masternodes, fromPeer)
 		if err != nil {
 			log.Error("[verifyQC] hybridQCSigners error", "qcBlockNum", quorumCert.ProposedBlockInfo.Number, "error", err)
-			return err
+			return fmt.Errorf("%w: %v", utils.ErrInvalidQCSignatures, err)
 		}
 	} else {
 		var duplicates []types.Signature
