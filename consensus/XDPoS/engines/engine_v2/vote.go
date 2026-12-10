@@ -35,12 +35,9 @@ func (x *XDPoS_v2) sendVote(chainReader consensus.ChainReader, blockInfo *types.
 	} else {
 		gapNumber = 0
 	}
-	signedHash, err := x.signSignature(types.VoteSigHash(&types.VoteForSign{
-		ProposedBlockInfo: blockInfo,
-		GapNumber:         gapNumber,
-	}))
+	signedHash, err := x.signVoteHybrid(blockInfo, gapNumber)
 	if err != nil {
-		log.Error("signSignature when sending out Vote", "BlockInfoHash", blockInfo.Hash, "Error", err)
+		log.Error("signVoteHybrid when sending out Vote", "BlockInfoHash", blockInfo.Hash, "Error", err)
 		return err
 	}
 

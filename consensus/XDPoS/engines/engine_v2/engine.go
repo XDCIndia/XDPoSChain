@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/XinFinOrg/XDPoSChain/accounts"
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/common/countdown"
 	"github.com/XinFinOrg/XDPoSChain/common/lru"
@@ -52,6 +51,7 @@ type XDPoS_v2 struct {
 
 	signer   common.Address  // Ethereum address of the signing key
 	signFn   clique.SignerFn // Signer function to authorize hashes with
+	pqSigner *pqSignerState  // nil when PQ signing is not configured
 	lock     sync.RWMutex    // Protects the signer fields
 	signLock sync.RWMutex    // Protects the signer fields
 
@@ -531,7 +531,7 @@ func (x *XDPoS_v2) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 
 	// Don't hold the signer fields for the entire sealing procedure
 	x.signLock.RLock()
-	signer, signFn := x.signer, x.signFn
+	signer := x.signer
 	x.signLock.RUnlock()
 
 	select {
@@ -540,8 +540,8 @@ func (x *XDPoS_v2) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	default:
 	}
 
-	// Sign all the things!
-	signature, err := signFn(accounts.Account{Address: signer}, sigHash(header).Bytes())
+	// Sign all the things — hybrid seal when in a PQ epoch, classical otherwise.
+	signature, err := x.signHybridSeal(chain, header)
 	if err != nil {
 		return nil, err
 	}

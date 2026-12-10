@@ -1,0 +1,225 @@
+// Copyright (c) 2026 XDC Network
+// XDC QNet 5051 hybrid signing: seal, vote and timeout.
+// Byte format: docs/xdc/pq-5051-format.md sections 2 and 2.2.
+//
+// Every produced signature is self-verified against the signer's own keys
+// before the block is sealed or the message is sent. A self-verify failure
+// means the keys are mismatched or the signing function is broken; it is an
+// error, not a warning.
+//
+// Safety:
+//   - One vote per round is enforced by verifyVotingRule / highestVotedRound (unchanged).
+//   - Highest-voted-round never goes back (unchanged).
+//   - A 65-byte classical signature in a hybrid epoch is refused at import by
+//     hybridSigner when the signer has a registered key (verify side, unchanged).
+//   - On the sign side, if AuthorizePQ has been called, we always produce a
+//     3,374-byte hybrid signature in hybrid epochs.
+
+package engine_v2
+
+import (
+	"fmt"
+
+	"github.com/XinFinOrg/XDPoSChain/accounts"
+	"github.com/XinFinOrg/XDPoSChain/common"
+	"github.com/XinFinOrg/XDPoSChain/consensus"
+	"github.com/XinFinOrg/XDPoSChain/core/types"
+	"github.com/XinFinOrg/XDPoSChain/crypto"
+	"github.com/XinFinOrg/XDPoSChain/log"
+)
+
+// PqSignerFn is called with the full hybrid message M' (not a hash) and must
+// return the 3,309-byte deterministic ML-DSA-65 signature. The function must
+// not log its argument or any derived value; key bytes must never appear in
+// logs.
+type PqSignerFn func(msg []byte) ([]byte, error)
+
+// pqSignerState holds the PQ signing function and the validator's public key.
+// Both are set atomically under signLock in XDPoS_v2.
+type pqSignerState struct {
+	fn func([]byte) ([]byte, error) // PqSignerFn
+	pk []byte                       // 1,952-byte ML-DSA-65 public key (for self-verify)
+}
+
+// AuthorizePQ sets the PQ signing function and the validator's ML-DSA-65
+// public key (1,952 bytes). Call after Authorize on every node that will
+// produce blocks on chain 5051. A nil fn disables PQ signing (node will
+// produce classical 65-byte signatures, which are refused from pqConsensusBlock).
+func (x *XDPoS_v2) AuthorizePQ(pk []byte, fn PqSignerFn) {
+	x.signLock.Lock()
+	defer x.signLock.Unlock()
+	if fn == nil {
+		x.pqSigner = nil
+		return
+	}
+	x.pqSigner = &pqSignerState{fn: fn, pk: pk}
+}
+
+// signHybridRole builds the 3,374-byte hybrid signature for a vote or timeout
+// message: the ECDSA half signs keccak256(M') and the ML-DSA half signs M'
+// itself (pure mode, empty context). Both halves are self-verified against the
+// validator's registered PQ key before returning.
+//
+// legacyHash is the hash the classical verifier uses (VoteSigHash or
+// TimeoutSigHash); it is passed to hybridSigner for the ECDSA recovery check.
+// role is "vote" or "timeout" and is used in error messages only.
+func (x *XDPoS_v2) signHybridRole(role string, legacyHash common.Hash, msg []byte) (types.Signature, error) {
+	x.signLock.RLock()
+	signer, signFn, pqs := x.signer, x.signFn, x.pqSigner
+	x.signLock.RUnlock()
+
+	if pqs == nil {
+		return nil, fmt.Errorf("signHybridRole %s: PQ signer not authorized", role)
+	}
+
+	// ECDSA half: sign keccak256(M').
+	digest := crypto.Keccak256Hash(msg)
+	ecSig, err := signFn(accounts.Account{Address: signer}, digest[:])
+	if err != nil {
+		return nil, fmt.Errorf("signHybridRole %s: ECDSA: %w", role, err)
+	}
+	if len(ecSig) != 65 {
+		return nil, fmt.Errorf("signHybridRole %s: ECDSA returned %d B, want 65", role, len(ecSig))
+	}
+	if !hasLowS(ecSig) {
+		return nil, fmt.Errorf("signHybridRole %s: ECDSA signature has high S", role)
+	}
+
+	// ML-DSA half: sign M'.
+	pqSig, err := pqs.fn(msg)
+	if err != nil {
+		return nil, fmt.Errorf("signHybridRole %s: ML-DSA: %w", role, err)
+	}
+	if len(pqSig) != hybridSealSize-65 {
+		return nil, fmt.Errorf("signHybridRole %s: ML-DSA returned %d B, want %d", role, len(pqSig), hybridSealSize-65)
+	}
+
+	sig := append(append([]byte(nil), ecSig...), pqSig...)
+
+	// Self-verify: both halves must be valid under our own keys before we send.
+	keys := map[common.Address][]byte{signer: pqs.pk}
+	if _, err := hybridSigner(role, sig, legacyHash, msg, keys); err != nil {
+		return nil, fmt.Errorf("signHybridRole %s: self-verify failed: %w", role, err)
+	}
+	return sig, nil
+}
+
+// signHybridSeal builds the 3,374-byte hybrid seal for header when the node
+// is in a hybrid epoch with an authorized PQ signer. Falls back to the
+// classical 65-byte ECDSA seal otherwise. The returned bytes are placed in
+// header.Validator by Seal().
+//
+// Hybrid mode requires BOTH conditions:
+//   - header.Number >= pqConsensusBlock (IsPQConsensus)
+//   - the current epoch's start block >= pqConsensusBlock (pqSealEpoch)
+//
+// The second condition mirrors VerifyPQSeal, which derives the epoch switch
+// from getEpochSwitchInfo and checks pqSealEpoch. Using only the first
+// condition causes a mismatch when the XDPoS v2 epoch switch happens before
+// pqConsensusBlock (the switch block depends on round count, not block count).
+func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Header) ([]byte, error) {
+	x.signLock.RLock()
+	signer, signFn, pqs := x.signer, x.signFn, x.pqSigner
+	x.signLock.RUnlock()
+
+	// Fast path: classical for blocks before pqConsensusBlock.
+	if !x.chainConfig.IsPQConsensus(header.Number) || pqs == nil {
+		return signFn(accounts.Account{Address: signer}, sigHash(header).Bytes())
+	}
+
+	// Epoch-based check: mirror VerifyPQSeal's switchNum derivation.
+	switchNum := header.Number.Uint64()
+	isSwitch, _, err := x.IsEpochSwitch(header)
+	if err == nil && !isSwitch {
+		if info, err2 := x.getEpochSwitchInfo(chain, nil, header.ParentHash); err2 == nil {
+			switchNum = info.EpochSwitchBlockInfo.Number.Uint64()
+		}
+	}
+	_, _, hybrid := x.pqSealEpoch(switchNum)
+	if !hybrid {
+		// Classical epoch: even though block >= pqConsensusBlock, the epoch
+		// whose switch block is switchNum has start < pqConsensusBlock.
+		return signFn(accounts.Account{Address: signer}, sigHash(header).Bytes())
+	}
+
+	// Hybrid path.
+	msg := x.sealMessage(header)
+	digest := crypto.Keccak256Hash(msg)
+
+	ecSig, err := signFn(accounts.Account{Address: signer}, digest[:])
+	if err != nil {
+		return nil, fmt.Errorf("hybrid seal: ECDSA: %w", err)
+	}
+	if len(ecSig) != 65 {
+		return nil, fmt.Errorf("hybrid seal: ECDSA returned %d B, want 65", len(ecSig))
+	}
+	if !hasLowS(ecSig) {
+		return nil, fmt.Errorf("hybrid seal: ECDSA signature has high S")
+	}
+
+	pqSig, err := pqs.fn(msg)
+	if err != nil {
+		return nil, fmt.Errorf("hybrid seal: ML-DSA: %w", err)
+	}
+	if len(pqSig) != hybridSealSize-65 {
+		return nil, fmt.Errorf("hybrid seal: ML-DSA returned %d B, want %d", len(pqSig), hybridSealSize-65)
+	}
+
+	sig := append(append([]byte(nil), ecSig...), pqSig...)
+
+	// Self-verify before sealing.
+	keys := map[common.Address][]byte{signer: pqs.pk}
+	if _, err := hybridSigner("seal", sig, sigHash(header), msg, keys); err != nil {
+		return nil, fmt.Errorf("hybrid seal: self-verify: %w", err)
+	}
+	return sig, nil
+}
+
+// signVoteHybrid signs a vote, using hybrid signing in hybrid epochs and the
+// classical path otherwise. Called by sendVote.
+func (x *XDPoS_v2) signVoteHybrid(blockInfo *types.BlockInfo, gapNumber uint64) (types.Signature, error) {
+	_, hybrid := x.pqGapEpoch(gapNumber)
+
+	x.signLock.RLock()
+	pqs := x.pqSigner
+	x.signLock.RUnlock()
+
+	if !hybrid || pqs == nil {
+		return x.signSignature(types.VoteSigHash(&types.VoteForSign{
+			ProposedBlockInfo: blockInfo,
+			GapNumber:         gapNumber,
+		}))
+	}
+	msg := x.voteMessage(blockInfo, gapNumber)
+	legacy := types.VoteSigHash(&types.VoteForSign{ProposedBlockInfo: blockInfo, GapNumber: gapNumber})
+	return x.signHybridRole("vote", legacy, msg)
+}
+
+// signTimeoutHybrid signs a timeout, using hybrid signing in hybrid epochs and
+// the classical path otherwise. Called by sendTimeout.
+func (x *XDPoS_v2) signTimeoutHybrid(round types.Round, gapNumber uint64) (types.Signature, error) {
+	_, hybrid := x.pqGapEpoch(gapNumber)
+
+	x.signLock.RLock()
+	pqs := x.pqSigner
+	x.signLock.RUnlock()
+
+	if !hybrid || pqs == nil {
+		return x.signSignature(types.TimeoutSigHash(&types.TimeoutForSign{
+			Round:     round,
+			GapNumber: gapNumber,
+		}))
+	}
+	msg := x.timeoutMessage(round, gapNumber)
+	legacy := types.TimeoutSigHash(&types.TimeoutForSign{Round: round, GapNumber: gapNumber})
+	return x.signHybridRole("timeout", legacy, msg)
+}
+
+// LogPQSignerLoaded emits a "PQ signer ready" log line without key bytes.
+// Called from eth/backend.go after AuthorizePQ succeeds.
+func LogPQSignerLoaded(signer common.Address, pk []byte) {
+	pkHash := crypto.Keccak256(pk)
+	log.Info("[PQ signer] ML-DSA-65 key loaded",
+		"signer", signer,
+		"pkHash", fmt.Sprintf("%x...", pkHash[:4]))
+}
