@@ -111,6 +111,9 @@ type Work struct {
 	uncles   map[common.Hash]*types.Header
 
 	createdAt time.Time
+
+	usedGas uint64             // cumulative receipt gas, the CumulativeGasUsed of the receipts
+	dims    core.GasDimensions // Amsterdam EIP-8037 gas dimensions of the txs so far
 }
 
 // txFitsSize reports whether the transaction fits into the block size limit.
@@ -1334,11 +1337,20 @@ func (w *Work) commitTransactions(mux *event.TypeMux, balanceFee map[common.Addr
 func (w *Work) commitTransaction(balanceFee map[common.Address]*big.Int, tx *types.Transaction, gp *core.GasPool) ([]*types.Log, bool, uint64, error) {
 	snap := w.state.Snapshot()
 
-	receipt, gas, tokenFeeUsed, err := core.ApplyTransaction(balanceFee, w.evm, gp, w.state, w.header, tx, &w.header.GasUsed)
+	// The receipts carry the cumulative receipt gas; the header carries the block
+	// gas used, which from Amsterdam is max(execution, state) (EIP-8037) as
+	// core.StateProcessor.Process computes it. A header with the plain sum is refused.
+	usedGas := w.usedGas
+	receipt, gas, peakGas, stateGas, tokenFeeUsed, err := core.ApplyTransactionGas(balanceFee, w.evm, gp, w.state, w.header, tx, &usedGas)
 	if err != nil {
 		w.state.RevertToSnapshot(snap)
 		return nil, false, 0, err
 	}
+	w.usedGas = usedGas
+	if w.config.IsAmsterdam(w.header.Number) {
+		w.dims.Add(peakGas, stateGas)
+	}
+	w.header.GasUsed = w.dims.BlockGasUsed(w.usedGas)
 	w.txs = append(w.txs, tx)
 	w.receipts = append(w.receipts, receipt)
 	w.size += tx.Size()

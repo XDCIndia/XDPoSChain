@@ -170,16 +170,15 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, tra
 		return nil, nil, 0, err
 	}
 	var (
-		receipts        = make([]*types.Receipt, 0, len(block.Transactions()))
-		usedGas         = new(uint64) // cumulative receipt gas (for receipts root)
-		header          = block.Header()
-		blockHash       = block.Hash()
-		blockNumber     = block.Number()
-		allLogs         []*types.Log
-		gp              = new(GasPool).AddGas(block.GasLimit())
-		amsterdam       = p.config.IsAmsterdam(blockNumber)
-		cumulativeExec  uint64 // Amsterdam EIP-8037: execution dimension
-		cumulativeState uint64 // Amsterdam EIP-8037: state dimension
+		receipts    = make([]*types.Receipt, 0, len(block.Transactions()))
+		usedGas     = new(uint64) // cumulative receipt gas (for receipts root)
+		header      = block.Header()
+		blockHash   = block.Hash()
+		blockNumber = block.Number()
+		allLogs     []*types.Log
+		gp          = new(GasPool).AddGas(block.GasLimit())
+		amsterdam   = p.config.IsAmsterdam(blockNumber)
+		dims        GasDimensions // Amsterdam EIP-8037: execution and state dimensions
 	)
 
 	var tracingStateDB = vm.StateDB(statedb)
@@ -262,10 +261,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, tra
 		// Use pre-refund gas (MaxUsedGas) for the exec dimension, matching GP5's
 		// settleGas: txExecutionGas = gasBeforeRefund - txStateGas.
 		if amsterdam {
-			cumulativeState += txStateGas
-			if peakGas >= txStateGas {
-				cumulativeExec += peakGas - txStateGas
-			}
+			dims.Add(peakGas, txStateGas)
 		}
 	}
 	tracingStateDB.UpdateTRC21Fee(balanceUpdated, totalFeeUsed)
@@ -275,15 +271,35 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, tra
 
 	// Amsterdam EIP-8037: block gas used = max(execution dimension, state dimension).
 	// Pre-Amsterdam: block gas used = cumulative receipt gas (unchanged behaviour).
-	blockGasUsed := *usedGas
-	if amsterdam && (cumulativeExec > 0 || cumulativeState > 0) {
-		if cumulativeExec > cumulativeState {
-			blockGasUsed = cumulativeExec
-		} else {
-			blockGasUsed = cumulativeState
-		}
+	return receipts, allLogs, dims.BlockGasUsed(*usedGas), nil
+}
+
+// GasDimensions accumulates the two gas dimensions of an Amsterdam block
+// (EIP-8037). Only the Amsterdam path feeds it; Add is never called before
+// the fork, so BlockGasUsed then returns the receipt gas unchanged.
+type GasDimensions struct {
+	exec  uint64
+	state uint64
+}
+
+// Add records one transaction: peakGas is its gas before refunds (MaxUsedGas),
+// stateGas the part of it spent on the state dimension. This is GP5's settleGas:
+// txExecutionGas = gasBeforeRefund - txStateGas.
+func (d *GasDimensions) Add(peakGas, stateGas uint64) {
+	d.state += stateGas
+	if peakGas >= stateGas {
+		d.exec += peakGas - stateGas
 	}
-	return receipts, allLogs, blockGasUsed, nil
+}
+
+// BlockGasUsed is the gas used of a block, which header.GasUsed must equal:
+// max(execution, state) from Amsterdam, the cumulative receipt gas usedGas
+// before it (and when no transaction recorded a dimension).
+func (d GasDimensions) BlockGasUsed(usedGas uint64) uint64 {
+	if d.exec == 0 && d.state == 0 {
+		return usedGas
+	}
+	return max(d.exec, d.state)
 }
 
 func (p *StateProcessor) ProcessBlockNoValidator(cBlock *CalculatedBlock, statedb *state.StateDB, tradingState *tradingstate.TradingStateDB, cfg vm.Config, tokensFee map[common.Address]*big.Int) (types.Receipts, []*types.Log, uint64, error) {
@@ -299,6 +315,8 @@ func (p *StateProcessor) ProcessBlockNoValidator(cBlock *CalculatedBlock, stated
 		blockNumber = block.Number()
 		allLogs     []*types.Log
 		gp          = new(GasPool).AddGas(block.GasLimit())
+		amsterdam   = p.config.IsAmsterdam(blockNumber)
+		dims        GasDimensions // Amsterdam EIP-8037, as in Process
 	)
 
 	var tracingStateDB = vm.StateDB(statedb)
@@ -373,12 +391,15 @@ func (p *StateProcessor) ProcessBlockNoValidator(cBlock *CalculatedBlock, stated
 		}
 		statedb.SetTxContext(tx.Hash(), i)
 
-		receipt, gas, _, _, tokenFeeUsed, err := ApplyTransactionWithEVM(msg, gp, statedb, blockNumber, blockHash, tx, usedGas, evm, balanceFee)
+		receipt, gas, peakGas, txStateGas, tokenFeeUsed, err := ApplyTransactionWithEVM(msg, gp, statedb, blockNumber, blockHash, tx, usedGas, evm, balanceFee)
 		if err != nil {
 			return nil, nil, 0, err
 		}
 		if cBlock.stop.Load() {
 			return nil, nil, 0, ErrStopPreparingBlock
+		}
+		if amsterdam {
+			dims.Add(peakGas, txStateGas)
 		}
 		receipts[i] = receipt
 		allLogs = append(allLogs, receipt.Logs...)
@@ -393,7 +414,7 @@ func (p *StateProcessor) ProcessBlockNoValidator(cBlock *CalculatedBlock, stated
 
 	// Finalize the block, applying any consensus engine specific extras (e.g. block rewards)
 	p.engine.Finalize(p.bc, header, tracingStateDB, parentState, block.Transactions(), block.Uncles(), receipts)
-	return receipts, allLogs, *usedGas, nil
+	return receipts, allLogs, dims.BlockGasUsed(*usedGas), nil
 }
 
 // txRoute describes how a transaction is handled while a block is processed.
@@ -535,6 +556,15 @@ func MakeReceipt(evm *vm.EVM, result *ExecutionResult, statedb *state.StateDB, b
 // for the transaction, gas used and an error if the transaction failed,
 // indicating the block was invalid.
 func ApplyTransaction(tokensFee map[common.Address]*big.Int, evm *vm.EVM, gp *GasPool, statedb *state.StateDB, header *types.Header, tx *types.Transaction, usedGas *uint64) (*types.Receipt, uint64, bool, error) {
+	r, g, _, _, tf, e := ApplyTransactionGas(tokensFee, evm, gp, statedb, header, tx, usedGas)
+	return r, g, tf, e
+}
+
+// ApplyTransactionGas is ApplyTransaction that also returns the peak gas of the
+// transaction (before refunds) and its state gas, the two numbers GasDimensions
+// takes for an Amsterdam block. A block builder uses it so the header's GasUsed
+// is the one Process computes.
+func ApplyTransactionGas(tokensFee map[common.Address]*big.Int, evm *vm.EVM, gp *GasPool, statedb *state.StateDB, header *types.Header, tx *types.Transaction, usedGas *uint64) (receipt *types.Receipt, gasUsed, peakGas, stateGas uint64, tokenFeeUsed bool, err error) {
 	var balanceFee *big.Int
 	if tx.To() != nil {
 		if value, ok := tokensFee[*tx.To()]; ok {
@@ -545,10 +575,9 @@ func ApplyTransaction(tokensFee map[common.Address]*big.Int, evm *vm.EVM, gp *Ga
 	signer := types.MakeSigner(evm.ChainConfig(), header.Number)
 	msg, err := TransactionToMessage(tx, signer, balanceFee, header.Number, header.BaseFee, evm.ChainConfig())
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, 0, 0, false, err
 	}
-	r, g, _, _, tf, e := ApplyTransactionWithEVM(msg, gp, statedb, header.Number, header.Hash(), tx, usedGas, evm, balanceFee)
-	return r, g, tf, e
+	return ApplyTransactionWithEVM(msg, gp, statedb, header.Number, header.Hash(), tx, usedGas, evm, balanceFee)
 }
 
 // ApplySignTransaction handles a transaction to the block signers address: it finalises

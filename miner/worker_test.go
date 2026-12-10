@@ -34,6 +34,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/crypto"
 	"github.com/XinFinOrg/XDPoSChain/event"
 	"github.com/XinFinOrg/XDPoSChain/params"
+	"github.com/XinFinOrg/XDPoSChain/trie"
 	"github.com/holiman/uint256"
 )
 
@@ -677,4 +678,120 @@ func mustSignDynamicBoundaryTx(t *testing.T, key *ecdsa.PrivateKey, signer types
 		t.Fatalf("failed to sign dynamic fee tx: %v", err)
 	}
 	return signed
+}
+
+// TestWorkerAmsterdamHeaderGasUsed checks the GasUsed a worker stamps into the
+// header of an Amsterdam block (EIP-8037): max(execution, state) as the block
+// processor computes it, while the receipts keep the cumulative receipt gas. A
+// header with the plain sum is refused by every peer and by this node.
+func TestWorkerAmsterdamHeaderGasUsed(t *testing.T) {
+	key, err := crypto.HexToECDSA("b71c71a67e1177ad4e901695e1b4b9ee17ae16c6668d313eac2f96dbcda3f291")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := crypto.PubkeyToAddress(key.PublicKey)
+	zero := func() *big.Int { return big.NewInt(0) }
+	chainConfig := &params.ChainConfig{
+		ChainID:                big.NewInt(1338),
+		HomesteadBlock:         zero(),
+		EIP150Block:            zero(),
+		EIP155Block:            zero(),
+		EIP158Block:            zero(),
+		ByzantiumBlock:         zero(),
+		ConstantinopleBlock:    zero(),
+		PetersburgBlock:        zero(),
+		IstanbulBlock:          zero(),
+		TIPTRC21FeeBlock:       zero(),
+		Gas50xBlock:            zero(),
+		BerlinBlock:            zero(),
+		LondonBlock:            zero(),
+		ShanghaiBlock:          zero(),
+		EIP1559Block:           zero(),
+		CancunBlock:            zero(),
+		PragueBlock:            zero(),
+		OsakaBlock:             zero(),
+		AmsterdamBlock:         zero(),
+		TRC21IssuerSMC:         params.TestnetChainConfig.TRC21IssuerSMC,
+		XDCXListingSMC:         params.TestnetChainConfig.XDCXListingSMC,
+		RelayerRegistrationSMC: params.TestnetChainConfig.RelayerRegistrationSMC,
+		LendingRegistrationSMC: params.TestnetChainConfig.LendingRegistrationSMC,
+		Ethash:                 new(params.EthashConfig),
+	}
+	genesis := &core.Genesis{
+		Config:     chainConfig,
+		Alloc:      types.GenesisAlloc{from: {Balance: new(big.Int).Mul(big.NewInt(params.Ether), big.NewInt(1e6))}},
+		Difficulty: big.NewInt(1),
+		GasLimit:   60_000_000,
+	}
+	engine := ethash.NewFaker()
+	chain, err := core.NewBlockChain(rawdb.NewMemoryDatabase(), nil, genesis, engine, vm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chain.Stop()
+
+	parent := chain.GetBlockByNumber(0)
+	header := &types.Header{
+		ParentHash: parent.Hash(),
+		Difficulty: big.NewInt(1),
+		Number:     big.NewInt(1),
+		Time:       parent.Time() + 1,
+		GasLimit:   60_000_000,
+		BaseFee:    params.BaseFeeForBlock(chainConfig, big.NewInt(1)),
+	}
+	w := &worker{
+		config:      &Config{GasCeil: 60_000_000, GasPrice: big.NewInt(1)},
+		chainConfig: chainConfig,
+		engine:      engine,
+		chain:       chain,
+	}
+	if err := w.makeCurrent(parent, header); err != nil {
+		t.Fatal(err)
+	}
+	// init code: PUSH1 1 PUSH1 0 SSTORE STOP, which creates an account and a new storage slot.
+	signer := types.LatestSigner(chainConfig)
+	var txs types.Transactions
+	for nonce := uint64(0); nonce < 2; nonce++ {
+		tx, err := types.SignTx(types.NewContractCreation(nonce, new(big.Int), 2_000_000, big.NewInt(1e11), []byte{0x60, 0x01, 0x60, 0x00, 0x55, 0x00}), signer, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		txs = append(txs, tx)
+	}
+	group := map[common.Address][]*txpool.LazyTransaction{}
+	for _, tx := range txs {
+		group[from] = append(group[from], &txpool.LazyTransaction{
+			Hash:      tx.Hash(),
+			Tx:        tx,
+			Time:      tx.Time(),
+			GasFeeCap: uint256.MustFromBig(tx.GasFeeCap()),
+			GasTipCap: uint256.MustFromBig(tx.GasTipCap()),
+		})
+	}
+	txset, specialTxs := newTransactionsByPriceAndNonce(signer, group, map[common.Address]*big.Int{}, header.BaseFee)
+	w.current.commitTransactions(new(event.TypeMux), map[common.Address]*big.Int{}, txset, specialTxs, chain, &event.Feed{})
+	if len(w.current.txs) != 2 {
+		t.Fatalf("committed %d of 2 transactions", len(w.current.txs))
+	}
+	sum := w.current.receipts[1].CumulativeGasUsed
+	if w.current.usedGas != sum {
+		t.Fatalf("worker receipt gas %d, last receipt cumulative %d", w.current.usedGas, sum)
+	}
+
+	// The block processor, on the same transactions, reports the header's GasUsed.
+	block := types.NewBlock(w.current.header, &types.Body{Transactions: w.current.txs}, w.current.receipts, trie.NewStackTrie(nil))
+	statedb, err := chain.StateAt(parent.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, want, err := chain.Processor().Process(block, statedb, nil, vm.Config{}, map[common.Address]*big.Int{})
+	if err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if got := w.current.header.GasUsed; got != want {
+		t.Fatalf("header GasUsed %d, the block processor reports %d (receipt sum %d)", got, want, sum)
+	}
+	if want >= sum {
+		t.Fatalf("block gas used %d is not below the receipt sum %d: no state gas, the test proves nothing", want, sum)
+	}
 }
