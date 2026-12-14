@@ -51,7 +51,7 @@ func TestHybridVotePoolSignatures5051(t *testing.T) {
 		t.Fatalf("legacy digest accepted %d hybrid votes (err %v), want 0", len(legacy), err)
 	}
 
-	valid, signers, dups, err := x.verifyPoolSignatures(chain, pqRoleVote, qc.GapNumber, digest, msg, sigs, mns)
+	valid, signers, dups, err := x.verifyPoolSignatures(chain, pqRoleVote, qc.GapNumber, digest, msg, sigs, mns, nil)
 	n := len(sigs)
 	if n < 3 {
 		t.Fatalf("live QC of block 2701 has %d signatures, want at least 3 of 4", n)
@@ -67,28 +67,28 @@ func TestHybridVotePoolSignatures5051(t *testing.T) {
 
 	// A bad signature costs only itself: ECDSA half, ML-DSA half, 65 B ECDSA half alone.
 	for _, bad := range []types.Signature{flip(sigs[0], 5), flip(sigs[0], 2000), sigs[0][:65]} {
-		valid, _, _, err = x.verifyPoolSignatures(chain, pqRoleVote, qc.GapNumber, digest, msg, append([]types.Signature{bad}, sigs[1:]...), mns)
+		valid, _, _, err = x.verifyPoolSignatures(chain, pqRoleVote, qc.GapNumber, digest, msg, append([]types.Signature{bad}, sigs[1:]...), mns, nil)
 		if err == nil || len(valid) != n-1 {
 			t.Fatalf("one bad vote: %d valid, err %v; want %d and an error", len(valid), err, n-1)
 		}
 	}
 	// A duplicate signer counts once and is reported.
-	valid, _, _, _ = x.verifyPoolSignatures(chain, pqRoleVote, qc.GapNumber, digest, msg, append([]types.Signature{sigs[0]}, sigs...), mns)
+	valid, _, _, _ = x.verifyPoolSignatures(chain, pqRoleVote, qc.GapNumber, digest, msg, append([]types.Signature{sigs[0]}, sigs...), mns, nil)
 	if len(valid) != n {
 		t.Fatalf("duplicate vote: %d valid, want %d", len(valid), n)
 	}
 	// A signer outside the epoch's masternodes is dropped.
-	_, who, _, _ := x.verifyPoolSignatures(chain, pqRoleVote, qc.GapNumber, digest, msg, sigs[:1], mns)
+	_, who, _, _ := x.verifyPoolSignatures(chain, pqRoleVote, qc.GapNumber, digest, msg, sigs[:1], mns, nil)
 	others := slices.DeleteFunc(slices.Clone(mns), func(a common.Address) bool { return a == who[0] })
-	if valid, _, _, err = x.verifyPoolSignatures(chain, pqRoleVote, qc.GapNumber, digest, msg, sigs, others); err == nil || len(valid) != n-1 {
+	if valid, _, _, err = x.verifyPoolSignatures(chain, pqRoleVote, qc.GapNumber, digest, msg, sigs, others, nil); err == nil || len(valid) != n-1 {
 		t.Fatalf("non-member: %d valid, err %v; want %d and an error", len(valid), err, n-1)
 	}
 	// A timeout signature is not a vote.
-	if valid, _, _, _ = x.verifyPoolSignatures(chain, pqRoleTimeout, qc.GapNumber, digest, msg, sigs, mns); len(valid) != 0 {
+	if valid, _, _, _ = x.verifyPoolSignatures(chain, pqRoleTimeout, qc.GapNumber, digest, msg, sigs, mns, nil); len(valid) != 0 {
 		t.Fatalf("votes accepted as timeouts: %d", len(valid))
 	}
 	// Keys of the gap missing: fails closed.
-	if valid, _, _, err = x.verifyPoolSignatures(newPQChain(), pqRoleVote, qc.GapNumber, digest, msg, sigs, mns); err == nil || len(valid) != 0 {
+	if valid, _, _, err = x.verifyPoolSignatures(newPQChain(), pqRoleVote, qc.GapNumber, digest, msg, sigs, mns, nil); err == nil || len(valid) != 0 {
 		t.Fatalf("no keys: %d valid, err %v", len(valid), err)
 	}
 }
@@ -107,7 +107,7 @@ func TestHybridVotePoolThreshold5051(t *testing.T) {
 	for _, o := range pool { // VerifyVoteMessage has set the signer of a vote from a peer
 		v := o.(*types.Vote)
 		ok, who, err := x.verifyRoleSignature(chain, pqRoleVote, v.GapNumber, voteDigest(qc),
-			func() []byte { return x.voteMessage(v.ProposedBlockInfo, v.GapNumber) }, v.Signature, mns)
+			func() []byte { return x.voteMessage(v.ProposedBlockInfo, v.GapNumber) }, v.Signature, mns, nil)
 		if err != nil || !ok {
 			t.Fatalf("vote: %v %v", ok, err)
 		}
@@ -183,7 +183,7 @@ func TestHybridTimeoutPoolSignatures5051(t *testing.T) {
 	if len(legacy) != 0 || err == nil {
 		t.Fatalf("legacy digest accepted %d hybrid timeouts (err %v), want 0", len(legacy), err)
 	}
-	valid, got, dups, err := x.verifyPoolSignatures(chain, pqRoleTimeout, gap, digest, msg, sigs, mns)
+	valid, got, dups, err := x.verifyPoolSignatures(chain, pqRoleTimeout, gap, digest, msg, sigs, mns, nil)
 	if err != nil || len(valid) != 5 || len(got) != 5 || len(dups) != 0 {
 		t.Fatalf("timeouts: %d valid %d signers %d dups, err %v; want 5 5 0 nil", len(valid), len(got), len(dups), err)
 	}
@@ -197,16 +197,16 @@ func TestHybridTimeoutPoolSignatures5051(t *testing.T) {
 	// One bad signature, a vote signature and a non-member cost only themselves.
 	voteSig := signers[1].sign(t, x.voteMessage(&types.BlockInfo{Round: round, Number: big.NewInt(1)}, gap))
 	bad := []types.Signature{flip(sigs[0], 3000), voteSig, sigs[2], sigs[3], sigs[4]}
-	if valid, _, _, err = x.verifyPoolSignatures(chain, pqRoleTimeout, gap, digest, msg, bad, mns); err == nil || len(valid) != 3 {
+	if valid, _, _, err = x.verifyPoolSignatures(chain, pqRoleTimeout, gap, digest, msg, bad, mns, nil); err == nil || len(valid) != 3 {
 		t.Fatalf("bad timeouts: %d valid, err %v; want 3 and an error", len(valid), err)
 	}
-	if valid, _, _, err = x.verifyPoolSignatures(chain, pqRoleTimeout, gap, digest, msg, sigs, mns[1:]); err == nil || len(valid) != 4 {
+	if valid, _, _, err = x.verifyPoolSignatures(chain, pqRoleTimeout, gap, digest, msg, sigs, mns[1:], nil); err == nil || len(valid) != 4 {
 		t.Fatalf("non-member: %d valid, err %v; want 4 and an error", len(valid), err)
 	}
 	// A classical gap goes through verifyAllSignatures unchanged.
 	cdigest := types.TimeoutSigHash(&types.TimeoutForSign{Round: round, GapNumber: 1350})
 	csig, _ := signers[0].classicalSign(cdigest)
-	if valid, _, _, err = x.verifyPoolSignatures(nil, pqRoleTimeout, 1350, cdigest, nil, []types.Signature{csig}, mns); err != nil || len(valid) != 1 {
+	if valid, _, _, err = x.verifyPoolSignatures(nil, pqRoleTimeout, 1350, cdigest, nil, []types.Signature{csig}, mns, nil); err != nil || len(valid) != 1 {
 		t.Fatalf("classical gap: %d valid, err %v", len(valid), err)
 	}
 }

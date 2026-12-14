@@ -99,7 +99,17 @@ func hybridCertSignersAlg(kind string, sigs []types.Signature, legacy common.Has
 
 // verifyRoleSignature is verifyMsgSignature for one vote or timeout message
 // (role) of the epoch of gap. In a hybrid epoch it uses hybridSigner.
-func (x *XDPoS_v2) verifyRoleSignature(chain consensus.ChainReader, role, gap uint64, digest common.Hash, msg func() []byte, sig types.Signature, members []common.Address) (bool, common.Address, error) {
+func (x *XDPoS_v2) verifyRoleSignature(chain consensus.ChainReader, role, gap uint64, digest common.Hash, msg func() []byte, sig types.Signature, members []common.Address, prof *profileScheme) (bool, common.Address, error) {
+	if prof != nil {
+		if len(members) == 0 {
+			return false, common.Address{}, fmt.Errorf("empty masternode list")
+		}
+		who, err := prof.item(sig)
+		if err != nil {
+			return false, who, err
+		}
+		return slices.Contains(members, who), who, nil
+	}
 	index, hybrid := x.pqGapEpoch(gap)
 	if !hybrid {
 		return x.verifyMsgSignature(digest, sig, members)
@@ -124,7 +134,27 @@ func (x *XDPoS_v2) verifyRoleSignature(chain consensus.ChainReader, role, gap ui
 // epoch every signature is checked on its own by hybridSigner with the role
 // keys of that epoch (the ECDSA half signs keccak256(M'), not digest), so one
 // bad signature drops only itself. Elsewhere it is verifyAllSignatures.
-func (x *XDPoS_v2) verifyPoolSignatures(chain consensus.ChainReader, role, gap uint64, digest common.Hash, msg []byte, sigs []types.Signature, members []common.Address) (valid []types.Signature, signers []common.Address, duplicates []common.Address, err error) {
+func (x *XDPoS_v2) verifyPoolSignatures(chain consensus.ChainReader, role, gap uint64, digest common.Hash, msg []byte, sigs []types.Signature, members []common.Address, prof *profileScheme) (valid []types.Signature, signers []common.Address, duplicates []common.Address, err error) {
+	if prof != nil {
+		var errs []error
+		for i, sig := range sigs {
+			who, perr := prof.item(sig)
+			switch {
+			case perr != nil:
+				errs = append(errs, fmt.Errorf("verify sig %d: %w", i, perr))
+			case !slices.Contains(members, who):
+				errs = append(errs, fmt.Errorf("verify sig %d: signer %v not in masternodes", i, who))
+			case slices.Contains(signers, who):
+				if !slices.Contains(duplicates, who) {
+					duplicates = append(duplicates, who)
+				}
+			default:
+				signers = append(signers, who)
+				valid = append(valid, sig)
+			}
+		}
+		return valid, signers, duplicates, errors.Join(errs...)
+	}
 	index, hybrid := x.pqGapEpoch(gap)
 	if !hybrid {
 		return x.verifyAllSignatures(digest, sigs, members)

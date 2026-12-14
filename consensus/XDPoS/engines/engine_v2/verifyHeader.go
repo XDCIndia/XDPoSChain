@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
@@ -36,6 +37,11 @@ func (x *XDPoS_v2) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	if len(header.Validator) == 0 {
 		// This should never happen, if it does, then it means the peer is sending us invalid data.
 		return consensus.ErrNoValidatorSignatureV2
+	} else if x.profileActive(header.Number.Uint64()) {
+		// A profile chain takes exactly one item of its pair; 65 bytes is refused.
+		if want := x.chainConfig.ProfilePair().ItemSize(); len(header.Validator) != want {
+			return fmt.Errorf("invalid validator signature length %d, the profile pair takes exactly %d", len(header.Validator), want)
+		}
 	} else if spec := x.hybridSpec(); len(header.Validator) != 65 && len(header.Validator) != spec.total {
 		// spec.total is the hybrid seal of this chain's pair (65 B ECDSA plus the PQ signature).
 		// Full hybrid seal verification happens in ValidateBody via VerifyPQSeal.
@@ -181,12 +187,28 @@ func (x *XDPoS_v2) verifyHeader(chain consensus.ChainReader, header *types.Heade
 		masterNodes = x.GetMasternodes(chain, header)
 	}
 
-	sealDigest, sealSig, err := x.sealSignature(header)
-	if err != nil {
-		log.Error("[verifyHeader] sealSignature error", "BlockNumber", header.Number, "Hash", header.Hash().Hex(), "err", err)
-		return err
+	var (
+		verified         bool
+		validatorAddress common.Address
+	)
+	if x.profileActive(header.Number.Uint64()) {
+		switchNum, serr := x.profileSwitchOf(chain, parents, header)
+		if serr != nil {
+			return serr
+		}
+		validatorAddress, err = x.profileSealSigner(header, switchNum)
+		if err == nil {
+			verified = slices.Contains(masterNodes, validatorAddress)
+			x.signatures.Add(header.Hash(), validatorAddress)
+		}
+	} else {
+		sealDigest, sealSig, serr := x.sealSignature(header)
+		if serr != nil {
+			log.Error("[verifyHeader] sealSignature error", "BlockNumber", header.Number, "Hash", header.Hash().Hex(), "err", serr)
+			return serr
+		}
+		verified, validatorAddress, err = x.verifyMsgSignature(sealDigest, sealSig, masterNodes)
 	}
-	verified, validatorAddress, err := x.verifyMsgSignature(sealDigest, sealSig, masterNodes)
 	if err != nil {
 		for index, mn := range masterNodes {
 			log.Error("[verifyHeader] masternode list during validator verification", "Masternode Address", mn.Hex(), "index", index)

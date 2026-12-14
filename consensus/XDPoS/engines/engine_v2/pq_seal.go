@@ -112,8 +112,9 @@ func (x *XDPoS_v2) hybridSpec() pqHybrid {
 	}
 	row, ok := pqsig.Lookup(alg)
 	if !ok || row.SignatureSize == 0 {
-		alg = pqsig.AlgMLDSA65
-		row, _ = pqsig.Lookup(alg)
+		// Fail closed: no item has length 0, so every hybrid item is refused.
+		// The config check refuses such a chain before it gets here.
+		return pqHybrid{alg: alg, total: 0}
 	}
 	return pqHybrid{alg: alg, total: 65 + row.SignatureSize}
 }
