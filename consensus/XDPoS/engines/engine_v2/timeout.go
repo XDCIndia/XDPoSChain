@@ -3,6 +3,7 @@ package engine_v2
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -79,7 +80,7 @@ func (x *XDPoS_v2) onTimeoutPoolThresholdReached(blockChainReader consensus.Chai
 		Round:     timeoutRound,
 		GapNumber: gapNumber,
 	})
-	validSignatures, _, duplicates, err := x.verifyPoolSignatures(blockChainReader, pqRoleTimeout, gapNumber, signedTimeoutObj, x.timeoutMessage(timeoutRound, gapNumber), signatures, epochInfo.Masternodes)
+	validSignatures, _, duplicates, err := x.verifyPoolSignatures(blockChainReader, pqRoleTimeout, gapNumber, signedTimeoutObj, x.timeoutMessage(timeoutRound, gapNumber), signatures, epochInfo.Masternodes, x.profileTimeout(timeoutRound, gapNumber))
 	if err != nil {
 		log.Warn("[onTimeoutPoolThresholdReached] some timeout signatures failed verification, continuing with valid subset", "error", err)
 	}
@@ -195,7 +196,21 @@ func (x *XDPoS_v2) verifyTC(chain consensus.ChainReader, timeoutCert *types.Time
 	// over keccak256(hybridMessage("xone/timeout-v2", …)).
 	var signatures []types.Signature
 	pqIndex, hybrid := x.pqGapEpoch(timeoutCert.GapNumber)
-	if hybrid {
+	if prof := x.profileTimeout(timeoutCert.Round, timeoutCert.GapNumber); prof != nil {
+		// Profile chain: every item is checked whole; one refused item refuses the TC.
+		sigs, signers, perr := prof.certSigners(timeoutCert.Signatures, epochInfo.MasternodesLen)
+		if perr != nil {
+			log.Error("[verifyTC] profile signature refused", "tcRound", timeoutCert.Round, "error", perr)
+			return fmt.Errorf("%w: %v", utils.ErrInvalidTCSignatures, perr)
+		}
+		for i, s := range signers {
+			if !slices.Contains(epochInfo.Masternodes, s) {
+				return fmt.Errorf("%w: signer %v not in masternodes", utils.ErrInvalidTCSignatures, s)
+			}
+			signatures = append(signatures, sigs[i])
+		}
+		hybrid = true
+	} else if hybrid {
 		keys, kerr := x.pqKeysAt(chain, timeoutCert.GapNumber, pqIndex, pqRoleTimeout)
 		if kerr != nil {
 			return fmt.Errorf("%w: %v", utils.ErrInvalidTCSignatures, kerr)

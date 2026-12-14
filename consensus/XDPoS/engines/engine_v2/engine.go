@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -768,7 +769,7 @@ func (x *XDPoS_v2) VerifyVoteMessage(chain consensus.ChainReader, vote *types.Vo
 	})
 	verified, signer, err := x.verifyRoleSignature(chain, pqRoleVote, vote.GapNumber, voteDigest,
 		func() []byte { return x.voteMessage(vote.ProposedBlockInfo, vote.GapNumber) },
-		vote.Signature, snapshot.NextEpochCandidates)
+		vote.Signature, snapshot.NextEpochCandidates, x.profileVote(vote.ProposedBlockInfo, vote.GapNumber))
 	if err != nil {
 		for i, mn := range snapshot.NextEpochCandidates {
 			log.Warn("[VerifyVoteMessage] Master node list item", "index", i, "Master node", mn.Hex())
@@ -821,7 +822,7 @@ func (x *XDPoS_v2) VerifyTimeoutMessage(chain consensus.ChainReader, timeoutMsg 
 	})
 	verified, signer, err := x.verifyRoleSignature(chain, pqRoleTimeout, timeoutMsg.GapNumber, timeoutDigest,
 		func() []byte { return x.timeoutMessage(timeoutMsg.Round, timeoutMsg.GapNumber) },
-		timeoutMsg.Signature, snap.NextEpochCandidates)
+		timeoutMsg.Signature, snap.NextEpochCandidates, x.profileTimeout(timeoutMsg.Round, timeoutMsg.GapNumber))
 
 	if err != nil {
 		log.Warn("[VerifyTimeoutMessage] cannot verify timeout signature", "err", err)
@@ -969,7 +970,23 @@ func (x *XDPoS_v2) verifyQC(blockChainReader consensus.ChainReader, quorumCert *
 	// hybridQCSigners (ECDSA halves only on import — ML-DSA checked by VerifyPQSeal).
 	var signatures []types.Signature
 	gap, epochIdx, hybrid := x.pqCertEpoch(epochInfo)
-	if hybrid {
+	if x.profileActive(quorumCert.ProposedBlockInfo.Number.Uint64()) {
+		// Profile chain: keys come from the config, so every QC (import or
+		// peer) is checked whole. One refused item refuses the QC.
+		prof := x.profileVote(quorumCert.ProposedBlockInfo, quorumCert.GapNumber)
+		sigs, signers, perr := prof.certSigners(quorumCert.Signatures, epochInfo.MasternodesLen)
+		if perr != nil {
+			log.Error("[verifyQC] profile signature refused", "qcBlockNum", quorumCert.ProposedBlockInfo.Number, "error", perr)
+			return fmt.Errorf("%w: %v", utils.ErrInvalidQCSignatures, perr)
+		}
+		for _, s := range signers {
+			if !slices.Contains(epochInfo.Masternodes, s) {
+				return fmt.Errorf("%w: signer %v not in masternodes", utils.ErrInvalidQCSignatures, s)
+			}
+		}
+		signatures = sigs
+		hybrid = true
+	} else if hybrid {
 		signatures, err = x.hybridQCSigners(blockChainReader, quorumCert, gap, epochIdx, epochInfo.Masternodes, fromPeer)
 		if err != nil {
 			log.Error("[verifyQC] hybridQCSigners error", "qcBlockNum", quorumCert.ProposedBlockInfo.Number, "error", err)

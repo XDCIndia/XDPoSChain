@@ -314,35 +314,35 @@ func TestHybridVote5051(t *testing.T) {
 	qc := qcOf(t, f.headers[2701])
 	msg := func() []byte { return x.voteMessage(qc.ProposedBlockInfo, qc.GapNumber) }
 	for _, sig := range qc.Signatures {
-		ok, who, err := x.verifyRoleSignature(chain, pqRoleVote, qc.GapNumber, voteDigest(qc), msg, sig, mns)
+		ok, who, err := x.verifyRoleSignature(chain, pqRoleVote, qc.GapNumber, voteDigest(qc), msg, sig, mns, nil)
 		if err != nil || !ok || !slices.Contains(mns, who) {
 			t.Fatalf("vote: %v %s %v", ok, who, err)
 		}
 		for _, b := range []int{5, 2000} {
-			if ok, _, err := x.verifyRoleSignature(chain, pqRoleVote, qc.GapNumber, voteDigest(qc), msg, flip(sig, b), mns); err == nil && ok {
+			if ok, _, err := x.verifyRoleSignature(chain, pqRoleVote, qc.GapNumber, voteDigest(qc), msg, flip(sig, b), mns, nil); err == nil && ok {
 				t.Fatalf("vote with byte %d flipped accepted", b)
 			}
 		}
-		if ok, _, err := x.verifyRoleSignature(chain, pqRoleVote, qc.GapNumber, voteDigest(qc), msg, sig[:65], mns); err == nil && ok {
+		if ok, _, err := x.verifyRoleSignature(chain, pqRoleVote, qc.GapNumber, voteDigest(qc), msg, sig[:65], mns, nil); err == nil && ok {
 			t.Fatal("65 B ECDSA half alone accepted")
 		}
 		// Not a member of the given set: not verified.
-		if ok, _, err := x.verifyRoleSignature(chain, pqRoleVote, qc.GapNumber, voteDigest(qc), msg, sig, []common.Address{{1}}); err != nil || ok {
+		if ok, _, err := x.verifyRoleSignature(chain, pqRoleVote, qc.GapNumber, voteDigest(qc), msg, sig, []common.Address{{1}}, nil); err != nil || ok {
 			t.Fatalf("vote outside the set: %v %v", ok, err)
 		}
 		// Gap 2,250 keys missing: fails closed.
-		if _, _, err := x.verifyRoleSignature(newPQChain(), pqRoleVote, qc.GapNumber, voteDigest(qc), msg, sig, mns); err == nil {
+		if _, _, err := x.verifyRoleSignature(newPQChain(), pqRoleVote, qc.GapNumber, voteDigest(qc), msg, sig, mns, nil); err == nil {
 			t.Fatal("vote without stored keys accepted")
 		}
 	}
 	// A live classical vote (gap 1,350) from a masternode with a Vote key in
 	// epoch 3, presented as a vote of the hybrid epoch, is refused.
 	qc = qcOf(t, f.headers[2700])
-	if _, _, err := x.verifyRoleSignature(chain, pqRoleVote, 2250, voteDigest(qc), msg, qc.Signatures[0], mns); err == nil || !strings.Contains(err.Error(), "classical 65 B vote") {
+	if _, _, err := x.verifyRoleSignature(chain, pqRoleVote, 2250, voteDigest(qc), msg, qc.Signatures[0], mns, nil); err == nil || !strings.Contains(err.Error(), "classical 65 B vote") {
 		t.Fatalf("classical vote in a hybrid epoch: %v", err)
 	}
 	// In its own classical epoch it is checked as today.
-	ok, _, err := x.verifyRoleSignature(nil, pqRoleVote, qc.GapNumber, voteDigest(qc), nil, qc.Signatures[0], mns)
+	ok, _, err := x.verifyRoleSignature(nil, pqRoleVote, qc.GapNumber, voteDigest(qc), nil, qc.Signatures[0], mns, nil)
 	if err != nil || !ok {
 		t.Fatalf("classical vote: %v %v", ok, err)
 	}
@@ -474,7 +474,7 @@ func TestHybridCertMainnetUnchanged(t *testing.T) {
 		}{{qc2700, qc2700.Signatures[0]}, {qc2701, qc2701.Signatures[0]}} {
 			want, wantWho, wantErr := x.verifyMsgSignature(voteDigest(c.qc), c.sig, mns)
 			for _, role := range []uint64{pqRoleVote, pqRoleTimeout} {
-				ok, who, err := x.verifyRoleSignature(nil, role, 100_000_000, voteDigest(c.qc), nil, c.sig, mns)
+				ok, who, err := x.verifyRoleSignature(nil, role, 100_000_000, voteDigest(c.qc), nil, c.sig, mns, nil)
 				if ok != want || who != wantWho || (err == nil) != (wantErr == nil) {
 					t.Fatalf("%s: %d B: have %v %s %v, want %v %s %v", name, len(c.sig), ok, who, err, want, wantWho, wantErr)
 				}

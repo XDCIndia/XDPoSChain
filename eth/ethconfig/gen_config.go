@@ -48,6 +48,8 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		RPCEVMTimeout              time.Duration
 		RPCTxFeeCap                float64
 		RangeLimit                 uint64 `toml:",omitempty"`
+		PQKeyFile                  string `toml:",omitempty"`
+		PQPassword                 string `toml:"-"`
 	}
 	var enc Config
 	enc.Genesis = c.Genesis
@@ -82,6 +84,8 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.RPCEVMTimeout = c.RPCEVMTimeout
 	enc.RPCTxFeeCap = c.RPCTxFeeCap
 	enc.RangeLimit = c.RangeLimit
+	enc.PQKeyFile = c.PQKeyFile
+	enc.PQPassword = c.PQPassword
 	return &enc, nil
 }
 
@@ -120,6 +124,8 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		RPCEVMTimeout              *time.Duration
 		RPCTxFeeCap                *float64
 		RangeLimit                 *uint64 `toml:",omitempty"`
+		PQKeyFile                  *string `toml:",omitempty"`
+		PQPassword                 *string `toml:"-"`
 	}
 	var dec Config
 	if err := unmarshal(&dec); err != nil {
@@ -220,6 +226,12 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.RangeLimit != nil {
 		c.RangeLimit = *dec.RangeLimit
+	}
+	if dec.PQKeyFile != nil {
+		c.PQKeyFile = *dec.PQKeyFile
+	}
+	if dec.PQPassword != nil {
+		c.PQPassword = *dec.PQPassword
 	}
 	return nil
 }

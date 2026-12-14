@@ -163,7 +163,40 @@ func (d *chainConfigDigest) writePQProfile(p *params.PQProfileLab) {
 	if !d.writeNilMarker(p == nil) {
 		return
 	}
+	d.writeUint64(uint64(p.ProfileID))
+	d.writeUint64(uint64(p.ForkID))
 	d.writeString(p.Pair)
+	d.writeString(p.TimeoutForm)
+	d.writeString(p.LeafRule.Kind)
+	d.writeUint64(p.LeafRule.OriginRound)
+	d.writeUint64(uint64(p.LeafRule.Stride))
+	d.writeString(p.SwitchCommittee)
+	d.writeString(p.RosterCheck)
+	d.writeString(p.MissingInputs)
+	d.writeUint64(uint64(p.KeysetVersion))
+	d.buf = append(d.buf, p.KeysetHash[:]...)
+	d.writeProfileKeys(p.Keys)
+	d.writeUint64(uint64(len(p.NextKeysets)))
+	for _, k := range p.NextKeysets {
+		d.writeUint64(uint64(k.KeysetVersion))
+		d.writeUint64(k.FromEpoch)
+		d.buf = append(d.buf, k.KeysetHash[:]...)
+		d.writeOptionalUint64(k.OriginRound)
+		d.writeProfileKeys(k.Keys)
+	}
+}
+
+func (d *chainConfigDigest) writeProfileKeys(keys []params.PQProfileKey) {
+	d.writeUint64(uint64(len(keys)))
+	for _, k := range keys {
+		d.writeAddress(k.Address)
+		d.writeString(string(k.PublicKey))
+		if d.writeNilMarker(k.Leaves == nil) {
+			d.writeUint64(uint64(k.Leaves[0]))
+			d.writeUint64(uint64(k.Leaves[1]))
+		}
+		d.writeString(string(k.Pop))
+	}
 }
 
 func (d *chainConfigDigest) writeOptionalUint64(v *uint64) {
