@@ -1375,3 +1375,9 @@ func (s *StateDB) markUpdate(addr common.Address) {
 	s.mutations[addr].applied = false
 	s.mutations[addr].typ = update
 }
+
+// ClearTransientStorage empties the EIP-1153 transient storage. EIP-8141
+// frames (xOne PQ lab devnets) each start with empty transient storage.
+func (s *StateDB) ClearTransientStorage() {
+	s.transientStorage = newTransientStorage()
+}

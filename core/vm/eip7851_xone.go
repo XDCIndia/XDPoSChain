@@ -50,6 +50,7 @@ func newXOneBogotaInstructionSet() JumpTable {
 		minStack:    minStack(1, 0),
 		maxStack:    maxStack(1, 0),
 	}
+	enableXOneFrameOps(&jt) // EIP-8141 frame opcodes, see frame_xone.go
 	return validate(jt)
 }
 

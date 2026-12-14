@@ -255,7 +255,15 @@ func (eth *Ethereum) stateAtTransaction(ctx context.Context, block *types.Block,
 			}
 		}
 		// Assemble the transaction call message and return if the requested offset
-		msg, err := core.TransactionToMessage(tx, signer, balance, block.Number(), block.BaseFee(), eth.blockchain.Config())
+		// (a type 0x06 frame transaction of the xOne lab devnets has none:
+		// ApplyTransactionForReplay runs its frame loop).
+		var (
+			msg *core.Message
+			err error
+		)
+		if tx.Type() != types.FrameTxType {
+			msg, err = core.TransactionToMessage(tx, signer, balance, block.Number(), block.BaseFee(), eth.blockchain.Config())
+		}
 		if err != nil {
 			return nil, vm.BlockContext{}, nil, nil, fmt.Errorf("transaction %#x failed: %v", tx.Hash(), err)
 		}

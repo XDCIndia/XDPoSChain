@@ -203,6 +203,8 @@ func (tx *Transaction) decodeTyped(b []byte) (TxData, error) {
 		inner = new(SetCodeTx)
 	case PQTxType:
 		inner = new(PQTx)
+	case FrameTxType:
+		inner = new(FrameTx) // lab only, see tx_frame.go
 	default:
 		return nil, ErrTxTypeNotSupported
 	}
@@ -500,7 +502,10 @@ func (tx *Transaction) Hash() common.Hash {
 	}
 
 	var h common.Hash
-	if tx.Type() == LegacyTxType {
+	if f, ok := tx.inner.(*FrameTx); ok {
+		// EIP-8141: the identifying hash binds the signature hash and the proofs.
+		h = f.IdentifyingHash()
+	} else if tx.Type() == LegacyTxType {
 		h = rlpHash(tx.inner)
 	} else {
 		h = prefixedRlpHash(tx.Type(), tx.inner)
