@@ -391,6 +391,11 @@ func (pm *ProtocolManager) newPeer(pv int, p *p2p.Peer, rw p2p.MsgReadWriter, ge
 // handle is the callback invoked to manage the life cycle of an eth peer. When
 // this function terminates, the peer is disconnected.
 func (pm *ProtocolManager) handle(p *peer) error {
+	// xOne PQ profile chains: refuse a peer whose xprof tag differs, as xOneRS does.
+	if tag, ok := profileTag(pm.blockchain.Config()); !profileMatches(tag, ok, p.Peer.Caps()) {
+		p.Log().Debug("Peer has a different xOne PQ profile", "tag", tag, "caps", p.Peer.Caps())
+		return p2p.DiscUselessPeer
+	}
 	// Ignore maxPeers if this is a trusted peer
 	if pm.peers.Len() >= pm.maxPeers && !p.Peer.Info().Network.Trusted {
 		return p2p.DiscTooManyPeers
