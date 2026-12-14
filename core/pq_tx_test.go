@@ -220,3 +220,46 @@ func TestPQTxRefusedOnChains50And51(t *testing.T) {
 		}
 	}
 }
+
+// TestPQRefusesClassicalFromHybridAccount: once alice is registered, her
+// classical transactions are invalid, and her classical 0x89 sign
+// transaction too unless she is a 0x88 candidate.
+func TestPQRefusesClassicalFromHybridAccount(t *testing.T) {
+	config := pqTestConfig(5051, false)
+	config.TIPSigningBlock = big.NewInt(0)
+	w := newPQWorld(t, config)
+	alice := common.HexToAddress(w.v.Accounts["alice"].Address)
+	const n = 7
+	legacy, sign := w.tx("neg-legacy-after-register"), w.tx("neg-legacy-to-0x89")
+	if routeTransaction(config, big.NewInt(n), sign) != routeSign {
+		t.Fatal("neg-legacy-to-0x89 does not take the sign route")
+	}
+	for _, tx := range []*types.Transaction{legacy, sign} {
+		if err := PQRefusesClassical(config, big.NewInt(n), w.state, tx, alice); err != nil {
+			t.Fatalf("classical alice refused: %v", err)
+		}
+	}
+	_, after, err := w.run("alice-register-n0", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tx := range []*types.Transaction{legacy, sign} {
+		if err := PQRefusesClassical(config, big.NewInt(n), after, tx, alice); !errors.Is(err, ErrTxTypeNotSupported) {
+			t.Fatalf("hybrid alice type %d: %v", tx.Type(), err)
+		}
+		if err := PQRefusesClassical(config, big.NewInt(4), after, tx, alice); err != nil {
+			t.Fatalf("before pqTxBlock: %v", err)
+		}
+	}
+	after.SetState(common.MasternodeVotingSMCBinary, pqCandidateOwnerSlot(alice), common.BytesToHash([]byte{0xee}))
+	if err := PQRefusesClassical(config, big.NewInt(n), after, sign, alice); err != nil {
+		t.Fatalf("candidate sign tx: %v", err)
+	}
+	if err := PQRefusesClassical(config, big.NewInt(n), after, legacy, alice); err == nil {
+		t.Fatal("candidate plain classical tx accepted")
+	}
+	if err := PQRefusesClassical(config, big.NewInt(n), after, w.tx("alice-hybrid-n1"), alice); err != nil {
+		t.Fatalf("type 0x50 refused: %v", err)
+	}
+}
+

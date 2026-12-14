@@ -315,3 +315,28 @@ func pqApplyWrites(statedb vm.StateDB, writes []PQSlotWrite) {
 		statedb.SetState(PQRegistryAddress, w.Slot, w.Value)
 	}
 }
+
+// pqCandidateOwnerSlot is validatorsState[a].owner at 0x88:
+// keccak256(pad32(a) || pad32(1)).
+func pqCandidateOwnerSlot(a common.Address) common.Hash {
+	return pqWord(common.BytesToHash(a[:]), 1)
+}
+
+// PQRefusesClassical is xOneRS hybrid::refuses_classical: from pqTxBlock, a
+// type 0x00 to 0x04 transaction from an account with a non-zero registry
+// entry in view (the parent state of the block) is invalid, except a 0x89
+// sign transaction from a candidate of the 0x88 contract, which has no PQ
+// signing path yet.
+func PQRefusesClassical(cfg *params.ChainConfig, number *big.Int, view vm.StateDB, tx *types.Transaction, from common.Address) error {
+	if view == nil || tx.Type() > types.SetCodeTxType || !pqActiveAt(cfg, number) {
+		return nil
+	}
+	if view.GetState(PQRegistryAddress, PQEntrySlot(from)) == (common.Hash{}) {
+		return nil
+	}
+	if routeTransaction(cfg, number, tx) == routeSign &&
+		view.GetState(common.MasternodeVotingSMCBinary, pqCandidateOwnerSlot(from)) != (common.Hash{}) {
+		return nil
+	}
+	return fmt.Errorf("%w: type %d from %s, a registered PQ account: send type 0x50", ErrTxTypeNotSupported, tx.Type(), from)
+}
