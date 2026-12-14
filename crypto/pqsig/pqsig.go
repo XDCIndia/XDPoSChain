@@ -8,16 +8,6 @@ import (
 	"io"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
-	"github.com/cloudflare/circl/sign/slhdsa"
-)
-
-// Key and signature sizes in bytes.
-const (
-	MLDSA65PublicKeySize        = mldsa65.PublicKeySize // 1,952
-	MLDSA65SignatureSize        = mldsa65.SignatureSize // 3,309
-	MLDSA65SeedSize             = mldsa65.SeedSize      // 32
-	SLHDSASHA2128sPublicKeySize = 32
-	SLHDSASHA2128sSignatureSize = 7856
 )
 
 // MLDSA65Verify reports whether sig is a valid ML-DSA-65 signature of msg by
@@ -70,12 +60,4 @@ func verifyMLDSA65(pk, sig, msg, ctx []byte) bool {
 		return false
 	}
 	return mldsa65.Verify(&key, msg, ctx, sig)
-}
-
-func verifySLHDSASHA2128s(pk, sig, msg, ctx []byte) bool {
-	key := slhdsa.PublicKey{ID: slhdsa.SHA2_128s}
-	if key.UnmarshalBinary(pk) != nil {
-		return false
-	}
-	return slhdsa.Verify(&key, slhdsa.NewMessage(msg), sig, ctx)
 }
