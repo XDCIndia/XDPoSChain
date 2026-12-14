@@ -200,8 +200,8 @@ func (x *XDPoS_v2) verifyTC(chain consensus.ChainReader, timeoutCert *types.Time
 		if kerr != nil {
 			return fmt.Errorf("%w: %v", utils.ErrInvalidTCSignatures, kerr)
 		}
-		spec := x.hybridSpec()
-		sigs, signers, herr := hybridCertSignersAlg("timeout", timeoutCert.Signatures, signedTimeoutObj, x.timeoutMessage(timeoutCert.Round, timeoutCert.GapNumber), keys, spec.alg, spec.total, x.certByteCap())
+		spec := x.roleSpec(timeoutCert.GapNumber)
+		sigs, signers, herr := hybridCertSignersAlg("timeout", timeoutCert.Signatures, signedTimeoutObj, x.timeoutMessage(timeoutCert.Round, timeoutCert.GapNumber), keys, spec.alg, spec.total, spec.certCap)
 		if herr != nil {
 			log.Error("[verifyTC] hybridCertSigners error", "tcRound", timeoutCert.Round, "error", herr)
 			return fmt.Errorf("%w: %v", utils.ErrInvalidTCSignatures, herr)

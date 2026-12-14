@@ -204,6 +204,9 @@ func hybridSigner(kind string, seal []byte, sealHash common.Hash, msg []byte, ke
 }
 
 func hybridSignerAlg(kind string, seal []byte, sealHash common.Hash, msg []byte, keys map[common.Address][]byte, alg uint16, total int) (common.Address, error) {
+	if alg == pqBackupAlg && total == pqBackupItem {
+		return backupSigner(kind, seal, sealHash, msg, keys)
+	}
 	recoverSigner := func(digest common.Hash, sig []byte) (common.Address, error) {
 		if !hasLowS(sig) {
 			return common.Address{}, fmt.Errorf("%s ECDSA half has a high S value", kind)
@@ -297,9 +300,13 @@ func (x *XDPoS_v2) StorePQSealKeys(header *types.Header, statedb *state.StateDB)
 	}
 	candidates := statedb.GetCandidates()
 	for _, role := range []uint64{pqRoleSeal, pqRoleVote, pqRoleTimeout} {
-		enc, err := rlp.EncodeToBytes(readPQRoleKeys(statedb, candidates, role, index, x.hybridSpec().alg))
+		entries, dbKey := readPQRoleKeys(statedb, candidates, role, index, x.hybridSpec().alg), pqRoleKeysKey(role, header.Hash())
+		if role != pqRoleSeal && x.pqBackupIndex(index) {
+			entries, dbKey = readPQBackupKeys(statedb, candidates, index), pqBackupKeysKey(role, header.Hash())
+		}
+		enc, err := rlp.EncodeToBytes(entries)
 		if err == nil {
-			err = x.db.Put(pqRoleKeysKey(role, header.Hash()), enc)
+			err = x.db.Put(dbKey, enc)
 		}
 		if err != nil {
 			log.Error("[StorePQSealKeys] cannot store PQ role keys", "gap", header.Number, "role", pqRoleNames[role], "err", err)
@@ -310,7 +317,12 @@ func (x *XDPoS_v2) StorePQSealKeys(header *types.Header, statedb *state.StateDB)
 // pqRoleKeys loads the keys of role stored for gapHeader, or reads from state.
 func (x *XDPoS_v2) pqRoleKeys(chain consensus.ChainReader, gapHeader *types.Header, role, index uint64) (map[common.Address][]byte, error) {
 	var entries []pqSealKeyEntry
-	if enc, err := x.db.Get(pqRoleKeysKey(role, gapHeader.Hash())); err == nil {
+	backup := role != pqRoleSeal && x.pqBackupIndex(index)
+	dbKey := pqRoleKeysKey(role, gapHeader.Hash())
+	if backup {
+		dbKey = pqBackupKeysKey(role, gapHeader.Hash())
+	}
+	if enc, err := x.db.Get(dbKey); err == nil {
 		if err := rlp.DecodeBytes(enc, &entries); err != nil {
 			return nil, fmt.Errorf("stored PQ %s keys of gap block %d: %v", pqRoleNames[role], gapHeader.Number, err)
 		}
@@ -325,7 +337,11 @@ func (x *XDPoS_v2) pqRoleKeys(chain consensus.ChainReader, gapHeader *types.Head
 		if err != nil {
 			return nil, fmt.Errorf("PQ %s keys of gap block %d not stored and its state is missing: %v", pqRoleNames[role], gapHeader.Number, err)
 		}
-		entries = readPQRoleKeys(statedb, statedb.GetCandidates(), role, index, x.hybridSpec().alg)
+		if backup {
+			entries = readPQBackupKeys(statedb, statedb.GetCandidates(), index)
+		} else {
+			entries = readPQRoleKeys(statedb, statedb.GetCandidates(), role, index, x.hybridSpec().alg)
+		}
 	}
 	keys := make(map[common.Address][]byte, len(entries))
 	for _, e := range entries {
