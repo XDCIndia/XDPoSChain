@@ -52,6 +52,10 @@ type txJSON struct {
 	PQPublicKey *hexutil.Bytes  `json:"pqPublicKey,omitempty"`
 	Auth        *hexutil.Bytes  `json:"auth,omitempty"`
 
+	// Type 0x06 (EIP-8141, lab only), encoding only.
+	FrameSender *common.Address `json:"sender,omitempty"`
+	FrameCount  *hexutil.Uint64 `json:"frameCount,omitempty"`
+
 	// Only used for encoding:
 	Hash common.Hash `json:"hash"`
 }
@@ -162,6 +166,18 @@ func (tx *Transaction) MarshalJSON() ([]byte, error) {
 		enc.PQAlg = (*hexutil.Uint64)(&alg)
 		enc.PQPublicKey = (*hexutil.Bytes)(&itx.PQPublicKey)
 		enc.Auth = (*hexutil.Bytes)(&itx.Auth)
+	case *FrameTx:
+		enc.ChainID = (*hexutil.Big)(new(big.Int).SetUint64(itx.ChainID))
+		enc.Nonce = (*hexutil.Uint64)(&itx.Nonce)
+		gas := itx.MaxGas()
+		enc.Gas = (*hexutil.Uint64)(&gas)
+		enc.MaxFeePerGas = (*hexutil.Big)(itx.MaxFee().ToBig())
+		enc.MaxPriorityFeePerGas = (*hexutil.Big)(itx.MaxPriorityFee().ToBig())
+		enc.Value = (*hexutil.Big)(new(big.Int))
+		sender := itx.Sender
+		enc.FrameSender = &sender
+		count := hexutil.Uint64(len(itx.Frames))
+		enc.FrameCount = &count
 	}
 	return json.Marshal(&enc)
 }

@@ -69,6 +69,11 @@ type Receipt struct {
 	BlockHash        common.Hash `json:"blockHash,omitempty"`
 	BlockNumber      *big.Int    `json:"blockNumber,omitempty"`
 	TransactionIndex uint        `json:"transactionIndex"`
+
+	// EIP-8141 (type 0x06, xOne PQ lab devnets only): the payer and the frame
+	// receipts, which make up the consensus encoding of the receipt.
+	FramePayer    *common.Address `json:"payer,omitempty"`
+	FrameReceipts []FrameReceipt  `json:"-"`
 }
 
 type receiptMarshaling struct {
@@ -158,6 +163,11 @@ func (r *Receipt) encodeTyped(data *receiptRLP, w *bytes.Buffer) error {
 
 // MarshalBinary returns the consensus encoding of the receipt.
 func (r *Receipt) MarshalBinary() ([]byte, error) {
+	if r.Type == FrameTxType {
+		var buf bytes.Buffer
+		err := r.encodeFrame(&buf)
+		return buf.Bytes(), err
+	}
 	if r.Type == LegacyTxType {
 		return rlp.EncodeToBytes(r)
 	}
@@ -382,6 +392,10 @@ func (rs Receipts) Len() int { return len(rs) }
 // EncodeIndex encodes the i'th receipt to w.
 func (rs Receipts) EncodeIndex(i int, w *bytes.Buffer) {
 	r := rs[i]
+	if r.Type == FrameTxType {
+		r.encodeFrame(w)
+		return
+	}
 	data := &receiptRLP{r.statusEncoding(), r.CumulativeGasUsed, r.Bloom, r.Logs}
 	if r.Type == LegacyTxType {
 		rlp.Encode(w, data)
@@ -446,4 +460,18 @@ func (rs Receipts) DeriveFields(config *params.ChainConfig, hash common.Hash, nu
 		}
 	}
 	return nil
+}
+
+// encodeFrame writes a frame transaction receipt: 0x06 ||
+// rlp([cumulativeGasUsed, payer, frameReceipts]), no status and no bloom.
+func (r *Receipt) encodeFrame(w *bytes.Buffer) error {
+	enc := frameReceiptRLP{CumulativeGasUsed: r.CumulativeGasUsed, Frames: r.FrameReceipts}
+	if r.FramePayer != nil {
+		enc.Payer = *r.FramePayer
+	}
+	if enc.Frames == nil {
+		enc.Frames = []FrameReceipt{}
+	}
+	w.WriteByte(FrameTxType)
+	return rlp.Encode(w, &enc)
 }

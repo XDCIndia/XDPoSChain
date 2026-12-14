@@ -192,6 +192,11 @@ func (s pragueSigner) Sender(tx *Transaction) (common.Address, error) {
 	if tx.Type() == PQTxType {
 		return s.pqSender(tx)
 	}
+	// Type 0x06 (EIP-8141, lab only): the payload names the sender; block
+	// execution proves it through the frames (see core/frame_tx_xone.go).
+	if tx.Type() == FrameTxType {
+		return frameSender(s.chainId, tx)
+	}
 	if tx.Type() != SetCodeTxType {
 		return s.londonSigner.Sender(tx)
 	}
@@ -215,6 +220,9 @@ func (s pragueSigner) SignatureValues(tx *Transaction, sig []byte) (R, S, V *big
 	if tx.Type() == PQTxType {
 		return nil, nil, nil, ErrPQTxNoClassicalSigning
 	}
+	if tx.Type() == FrameTxType {
+		return nil, nil, nil, ErrFrameTxNoSigning
+	}
 	txdata, ok := tx.inner.(*SetCodeTx)
 	if !ok {
 		return s.londonSigner.SignatureValues(tx, sig)
@@ -237,6 +245,9 @@ func (s pragueSigner) SignatureValues(tx *Transaction, sig []byte) (R, S, V *big
 func (s pragueSigner) Hash(tx *Transaction) common.Hash {
 	if p := tx.PQInner(); p != nil {
 		return p.SigningHash()
+	}
+	if f := tx.FrameInner(); f != nil {
+		return f.SignatureHash()
 	}
 	if tx.Type() != SetCodeTxType {
 		return s.londonSigner.Hash(tx)

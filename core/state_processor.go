@@ -232,6 +232,21 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, tra
 			}
 		}
 
+		// Type 0x06 (EIP-8141, lab only): frame transactions of the xOne PQ
+		// devnets under Bogota run their own frame loop (frame_tx_xone.go).
+		if tx.Type() == types.FrameTxType {
+			statedb.SetTxContext(tx.Hash(), i)
+			receipt, peakGas, txStateGas, err := ApplyFrameTransaction(evm, statedb, gp, blockHash, tx, statedb.GetOwner(evm.Context.Coinbase), usedGas)
+			if err != nil {
+				return nil, nil, 0, fmt.Errorf("could not apply tx %d [%v]: %w", i, tx.Hash().Hex(), err)
+			}
+			if amsterdam {
+				dims.Add(peakGas, txStateGas)
+			}
+			receipts = append(receipts, receipt)
+			allLogs = append(allLogs, receipt.Logs...)
+			continue
+		}
 		var balanceFee *big.Int
 		if tx.To() != nil {
 			if value, ok := tokensFee[*tx.To()]; ok {
@@ -402,6 +417,24 @@ func (p *StateProcessor) ProcessBlockNoValidator(cBlock *CalculatedBlock, stated
 			if err := ValidateXDCXApplyTransaction(p.bc, block.Number(), copyState, common.BytesToAddress(tx.Data()[4:])); err != nil {
 				return nil, nil, 0, err
 			}
+		}
+		// Type 0x06 (EIP-8141, lab only): frame transactions of the xOne PQ
+		// devnets under Bogota run their own frame loop (frame_tx_xone.go).
+		if tx.Type() == types.FrameTxType {
+			statedb.SetTxContext(tx.Hash(), i)
+			receipt, peakGas, txStateGas, err := ApplyFrameTransaction(evm, statedb, gp, blockHash, tx, statedb.GetOwner(evm.Context.Coinbase), usedGas)
+			if err != nil {
+				return nil, nil, 0, fmt.Errorf("could not apply tx %d [%v]: %w", i, tx.Hash().Hex(), err)
+			}
+			if amsterdam {
+				dims.Add(peakGas, txStateGas)
+			}
+			if cBlock.stop.Load() {
+				return nil, nil, 0, ErrStopPreparingBlock
+			}
+			receipts[i] = receipt
+			allLogs = append(allLogs, receipt.Logs...)
+			continue
 		}
 		var balanceFee *big.Int
 		if tx.To() != nil {
@@ -607,6 +640,10 @@ func ApplyTransaction(tokensFee map[common.Address]*big.Int, evm *vm.EVM, gp *Ga
 // takes for an Amsterdam block. A block builder uses it so the header's GasUsed
 // is the one Process computes.
 func ApplyTransactionGas(tokensFee map[common.Address]*big.Int, evm *vm.EVM, gp *GasPool, statedb *state.StateDB, header *types.Header, tx *types.Transaction, usedGas *uint64) (receipt *types.Receipt, gasUsed, peakGas, stateGas uint64, tokenFeeUsed bool, err error) {
+	// Type 0x06 (lab only) is followed, never built: the miner path has no frame loop.
+	if tx.Type() == types.FrameTxType {
+		return nil, 0, 0, 0, false, ErrTxTypeNotSupported
+	}
 	var balanceFee *big.Int
 	if tx.To() != nil {
 		if value, ok := tokensFee[*tx.To()]; ok {
@@ -753,6 +790,12 @@ func ApplyTransactionForReplay(msg *Message, gp *GasPool, blockNumber *big.Int, 
 		return ErrReplayStateType
 	}
 	config := evm.ChainConfig()
+	// Type 0x06 (lab only): the frame loop of block processing.
+	if tx.Type() == types.FrameTxType {
+		var used uint64
+		_, _, _, err := ApplyFrameTransaction(evm, statedb, gp, common.Hash{}, tx, statedb.GetOwner(evm.Context.Coinbase), &used)
+		return err
+	}
 	switch routeTransaction(config, blockNumber, tx) {
 	case routeSign:
 		// ApplySignTransaction finalises the pending state, bumps the sender nonce and only

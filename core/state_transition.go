@@ -281,6 +281,11 @@ type Message struct {
 
 // TransactionToMessage converts a transaction into a Message.
 func TransactionToMessage(tx *types.Transaction, s types.Signer, balanceFee, blockNumber, baseFee *big.Int, chainConfig *params.ChainConfig) (*Message, error) {
+	// Type 0x06 (EIP-8141, lab only) is no message: block processing runs
+	// it through ApplyFrameTransaction.
+	if tx.Type() == types.FrameTxType {
+		return nil, ErrTxTypeNotSupported
+	}
 	msg := &Message{
 		Nonce:                 tx.Nonce(),
 		GasLimit:              tx.Gas(),
