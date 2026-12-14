@@ -215,7 +215,7 @@ func storeRoleKeys(t *testing.T, x *XDPoS_v2, f fixture5051, gap, index uint64) 
 	}
 	h := &types.Header{Number: new(big.Int).SetUint64(gap)}
 	for _, role := range []uint64{pqRoleSeal, pqRoleVote, pqRoleTimeout} {
-		enc, _ := rlp.EncodeToBytes(readPQRoleKeys(statedb, masternodes5051(f), role, index))
+		enc, _ := rlp.EncodeToBytes(readPQRoleKeys(statedb, masternodes5051(f), role, index, pqAlgMLDSA65))
 		if err := x.db.Put(pqRoleKeysKey(role, h.Hash()), enc); err != nil {
 			t.Fatal(err)
 		}

@@ -90,15 +90,16 @@ func (x *XDPoS_v2) signHybridRole(role string, legacyHash common.Hash, msg []byt
 	if err != nil {
 		return nil, fmt.Errorf("signHybridRole %s: ML-DSA: %w", role, err)
 	}
-	if len(pqSig) != hybridSealSize-65 {
-		return nil, fmt.Errorf("signHybridRole %s: ML-DSA returned %d B, want %d", role, len(pqSig), hybridSealSize-65)
+	spec := x.hybridSpec()
+	if len(pqSig) != spec.total-65 {
+		return nil, fmt.Errorf("signHybridRole %s: PQ signature is %d B, want %d", role, len(pqSig), spec.total-65)
 	}
 
 	sig := append(append([]byte(nil), ecSig...), pqSig...)
 
 	// Self-verify: both halves must be valid under our own keys before we send.
 	keys := map[common.Address][]byte{signer: pqs.pk}
-	if _, err := hybridSigner(role, sig, legacyHash, msg, keys); err != nil {
+	if _, err := hybridSignerAlg(role, sig, legacyHash, msg, keys, spec.alg, spec.total); err != nil {
 		return nil, fmt.Errorf("signHybridRole %s: self-verify failed: %w", role, err)
 	}
 	return sig, nil
@@ -171,15 +172,16 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 	if err != nil {
 		return nil, fmt.Errorf("hybrid seal: ML-DSA: %w", err)
 	}
-	if len(pqSig) != hybridSealSize-65 {
-		return nil, fmt.Errorf("hybrid seal: ML-DSA returned %d B, want %d", len(pqSig), hybridSealSize-65)
+	spec := x.hybridSpec()
+	if len(pqSig) != spec.total-65 {
+		return nil, fmt.Errorf("hybrid seal: PQ signature is %d B, want %d", len(pqSig), spec.total-65)
 	}
 
 	sig := append(append([]byte(nil), ecSig...), pqSig...)
 
 	// Self-verify before sealing.
 	keys := map[common.Address][]byte{signer: pqs.pk}
-	if _, err := hybridSigner("seal", sig, sigHash(header), msg, keys); err != nil {
+	if _, err := hybridSignerAlg("seal", sig, sigHash(header), msg, keys, spec.alg, spec.total); err != nil {
 		return nil, fmt.Errorf("hybrid seal: self-verify: %w", err)
 	}
 	return sig, nil

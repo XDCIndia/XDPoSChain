@@ -324,7 +324,7 @@ func TestHybridSealVerifyPQSeal5051(t *testing.T) {
 	for k, v := range f.registry {
 		statedb.SetState(pqRoleRegistry, k, v)
 	}
-	enc, _ := rlp.EncodeToBytes(readPQRoleKeys(statedb, masternodes5051(f), pqRoleSeal, 3))
+	enc, _ := rlp.EncodeToBytes(readPQRoleKeys(statedb, masternodes5051(f), pqRoleSeal, 3, pqAlgMLDSA65))
 	if err := x.db.Put(pqRoleKeysKey(pqRoleSeal, gap.Hash()), enc); err != nil {
 		t.Fatal(err)
 	}

@@ -36,10 +36,10 @@ func (x *XDPoS_v2) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	if len(header.Validator) == 0 {
 		// This should never happen, if it does, then it means the peer is sending us invalid data.
 		return consensus.ErrNoValidatorSignatureV2
-	} else if len(header.Validator) != 65 && len(header.Validator) != hybridSealSize {
-		// hybridSealSize (3,374 B) is the PQ hybrid seal (65 B ECDSA + 3,309 B ML-DSA-65).
+	} else if spec := x.hybridSpec(); len(header.Validator) != 65 && len(header.Validator) != spec.total {
+		// spec.total is the hybrid seal of this chain's pair (65 B ECDSA plus the PQ signature).
 		// Full hybrid seal verification happens in ValidateBody via VerifyPQSeal.
-		return fmt.Errorf("invalid validator signature length %d, want 65 or %d", len(header.Validator), hybridSealSize)
+		return fmt.Errorf("invalid validator signature length %d, want 65 or %d", len(header.Validator), spec.total)
 	}
 
 	if fullVerify {

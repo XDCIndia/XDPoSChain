@@ -80,13 +80,13 @@ func pqActiveKey(sload func(common.Hash) common.Hash, validator common.Address, 
 			continue
 		}
 		var key []byte
-		if alg == pqAlgMLDSA65 {
+		if row, ok := pqsig.Lookup(alg); ok && row.Family == pqsig.FamilyMLDSA {
 			b := new(big.Int).SetBytes(base[:])
-			for i := 0; i < (pqsig.MLDSA65PublicKeySize+31)/32; i++ {
+			for i := 0; i < row.KeyWords(); i++ {
 				w := sload(common.BigToHash(new(big.Int).Add(b, big.NewInt(int64(1+i)))))
 				key = append(key, w[:]...)
 			}
-			key = key[:pqsig.MLDSA65PublicKeySize]
+			key = key[:row.PublicKeySize]
 		}
 		bestFrom, bestAlg, bestKey, bestOK = from, alg, key, true
 	}
@@ -99,10 +99,49 @@ func pqActiveKey(sload func(common.Hash) common.Hash, validator common.Address, 
 	return pqKeyUnregistered, 0, nil
 }
 
-// hybridMessage is M' of pq-5051-format.md section 2.2 for payload under tag.
-func hybridMessage(tag string, chainID uint64, genesis common.Hash, payload []byte) []byte {
+// pqHybrid is the PQ half of the chain's consensus pair.
+type pqHybrid struct {
+	alg   uint16
+	total int // 65 + signature size
+}
+
+func (x *XDPoS_v2) hybridSpec() pqHybrid {
+	alg := uint16(pqsig.AlgMLDSA65)
+	if x != nil && x.chainConfig != nil {
+		alg = x.chainConfig.ConsensusAlg()
+	}
+	row, ok := pqsig.Lookup(alg)
+	if !ok || row.SignatureSize == 0 {
+		alg = pqsig.AlgMLDSA65
+		row, _ = pqsig.Lookup(alg)
+	}
+	return pqHybrid{alg: alg, total: 65 + row.SignatureSize}
+}
+
+// certByteCap is 108 items of the largest signature this chain can count.
+// A chain that schedules the backup switch uses the backup item when it is larger.
+func (x *XDPoS_v2) certByteCap() int {
+	item := x.hybridSpec().total
+	if x != nil && x.chainConfig != nil && x.chainConfig.PQBackupSwitchBlock != nil {
+		row, ok := pqsig.Lookup(pqsig.AlgSLHDSA128s)
+		if ok {
+			backup := 65 + row.PublicKeySize + row.SignatureSize
+			if backup > item {
+				item = backup
+			}
+		}
+	}
+	return 108 * item
+}
+
+// hybridMessage is M' for payload under tag. pqID is the scheme that signs M'.
+func hybridMessage(tag string, pqID uint16, chainID uint64, genesis common.Hash, payload []byte) []byte {
 	m := []byte("xone-hybrid-v1")
-	m = append(m, 0x00, 0x01, 0x00, 0x02, byte(len(tag)))
+	var id [2]byte
+	binary.BigEndian.PutUint16(id[:], pqID)
+	m = append(m, 0x00, 0x01)
+	m = append(m, id[:]...)
+	m = append(m, byte(len(tag)))
 	m = append(m, tag...)
 	m = append(m, byte(len(tag)))
 	m = append(m, tag...)
@@ -125,7 +164,7 @@ func (x *XDPoS_v2) genesisHash() common.Hash {
 
 // sealMessage is M' of the proposer seal of header.
 func (x *XDPoS_v2) sealMessage(header *types.Header) []byte {
-	return hybridMessage("xone/seal-v2", x.chainConfig.ChainID.Uint64(), x.genesisHash(), sigHash(header).Bytes())
+	return hybridMessage("xone/seal-v2", x.hybridSpec().alg, x.chainConfig.ChainID.Uint64(), x.genesisHash(), sigHash(header).Bytes())
 }
 
 // sealSignature returns the digest and 65-byte ECDSA part of header.Validator.
@@ -135,7 +174,7 @@ func (x *XDPoS_v2) sealSignature(header *types.Header) (common.Hash, []byte, err
 	if err := x.checkSealLength(header); err != nil {
 		return common.Hash{}, nil, err
 	}
-	if len(header.Validator) == hybridSealSize {
+	if spec := x.hybridSpec(); len(header.Validator) == spec.total {
 		return crypto.Keccak256Hash(x.sealMessage(header)), header.Validator[:65], nil
 	}
 	return sigHash(header), header.Validator, nil
@@ -150,8 +189,8 @@ func (x *XDPoS_v2) checkSealLength(header *types.Header) error {
 		return nil
 	case !x.chainConfig.IsPQConsensus(header.Number):
 		return fmt.Errorf("invalid validator signature length %d, want 65", n)
-	case n != hybridSealSize:
-		return fmt.Errorf("invalid validator signature length %d, want 65 or %d", n, hybridSealSize)
+	case n != x.hybridSpec().total:
+		return fmt.Errorf("invalid validator signature length %d, want 65 or %d", n, x.hybridSpec().total)
 	}
 	return nil
 }
@@ -161,6 +200,10 @@ func (x *XDPoS_v2) checkSealLength(header *types.Header) error {
 // hybrid, both ECDSA and ML-DSA halves must verify. With keys nil only the ECDSA
 // half is checked.
 func hybridSigner(kind string, seal []byte, sealHash common.Hash, msg []byte, keys map[common.Address][]byte) (common.Address, error) {
+	return hybridSignerAlg(kind, seal, sealHash, msg, keys, pqsig.AlgMLDSA65, hybridSealSize)
+}
+
+func hybridSignerAlg(kind string, seal []byte, sealHash common.Hash, msg []byte, keys map[common.Address][]byte, alg uint16, total int) (common.Address, error) {
 	recoverSigner := func(digest common.Hash, sig []byte) (common.Address, error) {
 		if !hasLowS(sig) {
 			return common.Address{}, fmt.Errorf("%s ECDSA half has a high S value", kind)
@@ -171,17 +214,17 @@ func hybridSigner(kind string, seal []byte, sealHash common.Hash, msg []byte, ke
 		}
 		return crypto.PubkeyToAddress(*pub), nil
 	}
-	switch len(seal) {
-	case 65:
+	switch {
+	case len(seal) == 65:
 		who, err := recoverSigner(sealHash, seal)
 		if err != nil || keys == nil {
 			return who, err
 		}
 		if _, ok := keys[who]; ok {
-			return who, fmt.Errorf("classical 65 B %s from %s, which has a registered %s key: want a %d B hybrid", kind, who, kind, hybridSealSize)
+			return who, fmt.Errorf("classical 65 B %s from %s, which has a registered %s key: want a %d B hybrid", kind, who, kind, total)
 		}
 		return who, nil
-	case hybridSealSize:
+	case len(seal) == total:
 		who, err := recoverSigner(crypto.Keccak256Hash(msg), seal[:65])
 		if err != nil || keys == nil {
 			return who, err
@@ -190,12 +233,13 @@ func hybridSigner(kind string, seal []byte, sealHash common.Hash, msg []byte, ke
 		if !ok {
 			return who, fmt.Errorf("hybrid %s from %s, which has no registered %s key", kind, who, kind)
 		}
-		if !pqsig.MLDSA65Verify(key, seal[65:], msg) {
-			return who, fmt.Errorf("hybrid %s from %s: ML-DSA-65 half does not verify", kind, who)
+		if pqsig.Verify(alg, key, msg, seal[65:]) != pqsig.StatusOK {
+			row, _ := pqsig.Lookup(alg)
+			return who, fmt.Errorf("hybrid %s from %s: %s half does not verify", kind, who, row.Name)
 		}
 		return who, nil
 	}
-	return common.Address{}, fmt.Errorf("invalid %s signature length %d, want 65 or %d", kind, len(seal), hybridSealSize)
+	return common.Address{}, fmt.Errorf("invalid %s signature length %d, want 65 or %d", kind, len(seal), total)
 }
 
 // pqSealEpoch returns the gap block and registry epoch index of the epoch
@@ -223,7 +267,7 @@ type pqSealKeyEntry struct {
 }
 
 // readPQRoleKeys reads the keys of role of candidates in registry epoch index.
-func readPQRoleKeys(statedb *state.StateDB, candidates []common.Address, role, index uint64) []pqSealKeyEntry {
+func readPQRoleKeys(statedb *state.StateDB, candidates []common.Address, role, index uint64, expectedAlg uint16) []pqSealKeyEntry {
 	sload := func(slot common.Hash) common.Hash { return statedb.GetState(pqRoleRegistry, slot) }
 	var out []pqSealKeyEntry
 	for _, c := range candidates {
@@ -231,7 +275,7 @@ func readPQRoleKeys(statedb *state.StateDB, candidates []common.Address, role, i
 		switch {
 		case st == pqKeyUnregistered:
 			continue
-		case st == pqKeyActive && alg == pqAlgMLDSA65:
+		case st == pqKeyActive && alg == expectedAlg && len(key) > 0:
 			out = append(out, pqSealKeyEntry{c, key})
 		default:
 			out = append(out, pqSealKeyEntry{Addr: c})
@@ -253,7 +297,7 @@ func (x *XDPoS_v2) StorePQSealKeys(header *types.Header, statedb *state.StateDB)
 	}
 	candidates := statedb.GetCandidates()
 	for _, role := range []uint64{pqRoleSeal, pqRoleVote, pqRoleTimeout} {
-		enc, err := rlp.EncodeToBytes(readPQRoleKeys(statedb, candidates, role, index))
+		enc, err := rlp.EncodeToBytes(readPQRoleKeys(statedb, candidates, role, index, x.hybridSpec().alg))
 		if err == nil {
 			err = x.db.Put(pqRoleKeysKey(role, header.Hash()), enc)
 		}
@@ -281,7 +325,7 @@ func (x *XDPoS_v2) pqRoleKeys(chain consensus.ChainReader, gapHeader *types.Head
 		if err != nil {
 			return nil, fmt.Errorf("PQ %s keys of gap block %d not stored and its state is missing: %v", pqRoleNames[role], gapHeader.Number, err)
 		}
-		entries = readPQRoleKeys(statedb, statedb.GetCandidates(), role, index)
+		entries = readPQRoleKeys(statedb, statedb.GetCandidates(), role, index, x.hybridSpec().alg)
 	}
 	keys := make(map[common.Address][]byte, len(entries))
 	for _, e := range entries {
@@ -325,7 +369,8 @@ func (x *XDPoS_v2) VerifyPQSeal(chain consensus.ChainReader, header *types.Heade
 	if err != nil {
 		return fmt.Errorf("PQ seal check of block %d: %v", header.Number, err)
 	}
-	who, err := hybridSigner("seal", header.Validator, sigHash(header), x.sealMessage(header), keys)
+	spec := x.hybridSpec()
+	who, err := hybridSignerAlg("seal", header.Validator, sigHash(header), x.sealMessage(header), keys, spec.alg, spec.total)
 	if err != nil {
 		return fmt.Errorf("block %d: %v", header.Number, err)
 	}

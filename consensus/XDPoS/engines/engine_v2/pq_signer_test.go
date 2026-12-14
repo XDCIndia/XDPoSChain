@@ -62,7 +62,7 @@ func TestSignHybridRoleVote(t *testing.T) {
 	}
 	gapNumber := uint64(2250)
 
-	msg := hybridMessage("xone/vote-v2", 5051, common.Hash{}, func() []byte {
+	msg := hybridMessage("xone/vote-v2", 2, 5051, common.Hash{}, func() []byte {
 		p, _ := encodeVotePayload(blockInfo, gapNumber)
 		return p
 	}())
@@ -102,7 +102,7 @@ func TestSignHybridRoleTimeout(t *testing.T) {
 	round := types.Round(1800)
 	gapNumber := uint64(2250)
 
-	msg := hybridMessage("xone/timeout-v2", 5051, common.Hash{}, func() []byte {
+	msg := hybridMessage("xone/timeout-v2", 2, 5051, common.Hash{}, func() []byte {
 		p, _ := encodeTimeoutPayload(round, gapNumber)
 		return p
 	}())
@@ -141,7 +141,7 @@ func TestSignHybridRoleSelfVerifyFails(t *testing.T) {
 	// Store the WRONG public key alongside the sign function.
 	x.pqSigner = &pqSignerState{fn: pqSign, pk: wrongPK}
 
-	msg := hybridMessage("xone/vote-v2", 5051, common.Hash{}, []byte{})
+	msg := hybridMessage("xone/vote-v2", 2, 5051, common.Hash{}, []byte{})
 	legacyHash := common.Hash{}
 	_, err := x.signHybridRole("vote", legacyHash, msg)
 	if err == nil {
@@ -200,7 +200,7 @@ func TestHybridQCFrom3Votes(t *testing.T) {
 		ProposedBlockInfo: blockInfo,
 		GapNumber:         gapNumber,
 	})
-	msg := hybridMessage("xone/vote-v2", 5052, common.Hash{}, func() []byte {
+	msg := hybridMessage("xone/vote-v2", 2, 5052, common.Hash{}, func() []byte {
 		p, _ := encodeVotePayload(blockInfo, gapNumber)
 		return p
 	}())
