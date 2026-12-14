@@ -18,9 +18,10 @@ package vm
 
 import (
 	"errors"
-	"math"
+	gomath "math"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
+	"github.com/XinFinOrg/XDPoSChain/common/math"
 	"github.com/XinFinOrg/XDPoSChain/core/tracing"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/params"
@@ -173,7 +174,7 @@ func (evm *EVM) FrameAttemptApproval(scope uint8) FrameApproval {
 	}
 	if pay {
 		nonce := evm.StateDB.GetNonce(sender)
-		if nonce == math.MaxUint64 {
+		if nonce == gomath.MaxUint64 {
 			return FrameHalt
 		}
 		var state uint64
@@ -331,18 +332,6 @@ func frameGuardSStore(inner gasFunc) gasFunc {
 	}
 }
 
-func frameGuardCall(inner gasFunc) gasFunc {
-	return func(evm *EVM, contract *Contract, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
-		if evm.Frame != nil {
-			address := common.Address(stack.Back(1).Bytes20())
-			if !stack.Back(2).IsZero() && evm.StateDB.Empty(address) {
-				return 0, evm.Frame.unsupported("value call into an empty account")
-			}
-		}
-		return inner(evm, contract, stack, mem, memorySize)
-	}
-}
-
 func frameGuardOp(what string, inner gasFunc) gasFunc {
 	return func(evm *EVM, contract *Contract, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
 		if evm.Frame != nil {
@@ -380,7 +369,7 @@ func opTxParam(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	if f == nil {
 		return nil, &ErrInvalidOpCode{opcode: TXPARAM}
 	}
-	p := uint64(math.MaxUint64)
+	p := uint64(gomath.MaxUint64)
 	if param.IsUint64() {
 		p = param.Uint64()
 	}
@@ -463,7 +452,7 @@ func opFrameDataCopy(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) 
 	}
 	from, overflow := dataOffset.Uint64WithOverflow()
 	if overflow {
-		from = math.MaxUint64
+		from = gomath.MaxUint64
 	}
 	scope.Memory.Set(memOffset.Uint64(), length.Uint64(), getData(f.Tx.Frames[idx].Data, from, length.Uint64()))
 	return nil, nil
@@ -478,7 +467,7 @@ func opFrameParam(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	idx := int(i.Uint64())
 	frame := &f.Tx.Frames[idx]
 	done := idx < f.Current && idx < len(f.Receipts)
-	p := uint64(math.MaxUint64)
+	p := uint64(gomath.MaxUint64)
 	if param.IsUint64() {
 		p = param.Uint64()
 	}
@@ -577,9 +566,23 @@ func enableXOneFrameOps(jt *JumpTable) {
 	sstore := *jt[SSTORE]
 	sstore.dynamicGas = frameGuardSStore(sstore.dynamicGas)
 	jt[SSTORE] = &sstore
-	call := *jt[CALL]
-	call.dynamicGas = frameGuardCall(call.dynamicGas)
-	jt[CALL] = &call
+	for _, g := range []struct {
+		op OpCode
+		fn gasFunc
+	}{
+		{CALL, frameCallVariant(true, true)},
+		{CALLCODE, frameCallVariant(false, true)},
+		{DELEGATECALL, frameCallVariant(false, false)},
+		{STATICCALL, frameCallVariant(false, false)},
+		{BALANCE, frameAccountCheck},
+		{EXTCODEHASH, frameAccountCheck},
+		{EXTCODESIZE, frameExtCodeSize},
+		{EXTCODECOPY, frameExtCodeCopy},
+	} {
+		op := *jt[g.op]
+		op.dynamicGas = frameSwitch(g.fn, op.dynamicGas)
+		jt[g.op] = &op
+	}
 	for _, g := range []struct {
 		op   OpCode
 		what string
@@ -587,5 +590,132 @@ func enableXOneFrameOps(jt *JumpTable) {
 		op := *jt[g.op]
 		op.dynamicGas = frameGuardOp(g.what, op.dynamicGas)
 		jt[g.op] = &op
+	}
+}
+
+// The xOne Bogota rules price account access as geth's Amsterdam (EIP-8038)
+// does: a cold account costs 3,000, EXTCODESIZE and EXTCODECOPY add a warm
+// read for the code, and a CALL or CALLCODE that moves value costs 11,300.
+// XDPoSChain keeps the EIP-2929 prices for normal transactions; inside a
+// frame transaction the frame* functions below apply, as xOneRS meters
+// frames.
+
+// frameSwitch runs inFrame inside a frame transaction and normal otherwise.
+func frameSwitch(inFrame, normal gasFunc) gasFunc {
+	return func(evm *EVM, contract *Contract, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
+		if evm.Frame != nil {
+			return inFrame(evm, contract, stack, mem, memorySize)
+		}
+		return normal(evm, contract, stack, mem, memorySize)
+	}
+}
+
+const frameColdAccountExtra = params.ColdAccountAccessAmsterdam - params.WarmStorageReadCostEIP2929
+
+func frameAccountCheck(evm *EVM, contract *Contract, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
+	addr := common.Address(stack.peek().Bytes20())
+	if !evm.StateDB.AddressInAccessList(addr) {
+		evm.StateDB.AddAddressToAccessList(addr)
+		return frameColdAccountExtra, nil
+	}
+	return 0, nil
+}
+
+func frameExtCodeSize(evm *EVM, contract *Contract, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
+	cost, err := frameAccountCheck(evm, contract, stack, mem, memorySize)
+	if err != nil {
+		return 0, err
+	}
+	return cost + params.WarmStorageReadCostEIP2929, nil
+}
+
+func frameExtCodeCopy(evm *EVM, contract *Contract, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
+	gas, err := gasExtCodeCopy(evm, contract, stack, mem, memorySize)
+	if err != nil {
+		return 0, err
+	}
+	addr := common.Address(stack.peek().Bytes20())
+	var overflow bool
+	if !evm.StateDB.AddressInAccessList(addr) {
+		evm.StateDB.AddAddressToAccessList(addr)
+		if gas, overflow = math.SafeAdd(gas, frameColdAccountExtra); overflow {
+			return 0, ErrGasUintOverflow
+		}
+	}
+	if gas, overflow = math.SafeAdd(gas, params.WarmStorageReadCostEIP2929); overflow {
+		return 0, ErrGasUintOverflow
+	}
+	return gas, nil
+}
+
+// frameCallIntrinsic is the memory and value part of a call variant.
+func frameCallIntrinsic(valueCost bool) func(evm *EVM, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
+	return func(evm *EVM, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
+		gas, err := memoryGasCost(mem, memorySize)
+		if err != nil {
+			return 0, err
+		}
+		if valueCost && !stack.Back(2).IsZero() {
+			var overflow bool
+			if gas, overflow = math.SafeAdd(gas, params.CallValueTransferAmsterdam); overflow {
+				return 0, ErrGasUintOverflow
+			}
+		}
+		return gas, nil
+	}
+}
+
+// frameCallVariant is geth's Amsterdam call pricing (makeCallVariantGasCall
+// EIP7702/EIP8037 with COLD_ACCOUNT_ACCESS 3000) on a single gas counter.
+func frameCallVariant(isCall, valueCost bool) gasFunc {
+	intrinsicFn := frameCallIntrinsic(valueCost)
+	return func(evm *EVM, contract *Contract, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
+		addr := common.Address(stack.Back(1).Bytes20())
+		if isCall {
+			transfersValue := !stack.Back(2).IsZero()
+			if evm.readOnly && transfersValue {
+				return 0, ErrWriteProtection
+			}
+			if transfersValue && evm.StateDB.Empty(addr) {
+				return 0, evm.Frame.unsupported("value call into an empty account")
+			}
+		}
+		var coldCost, delegateCost uint64
+		if !evm.StateDB.AddressInAccessList(addr) {
+			evm.StateDB.AddAddressToAccessList(addr)
+			coldCost = frameColdAccountExtra
+			if !chargeExec(&contract.Gas, coldCost) {
+				return 0, ErrOutOfGas
+			}
+		}
+		intrinsic, err := intrinsicFn(evm, stack, mem, memorySize)
+		if err != nil {
+			return 0, err
+		}
+		if !chargeExec(&contract.Gas, intrinsic) {
+			return 0, ErrOutOfGas
+		}
+		if target, ok := evm.ParseCallDelegation(evm.StateDB.GetCode(addr)); ok {
+			if evm.StateDB.AddressInAccessList(target) {
+				delegateCost = params.WarmAccountAccessAmsterdam
+			} else {
+				evm.StateDB.AddAddressToAccessList(target)
+				delegateCost = params.ColdAccountAccessAmsterdam
+			}
+			if !chargeExec(&contract.Gas, delegateCost) {
+				return 0, ErrOutOfGas
+			}
+		}
+		evm.callGasTemp, err = callGas(evm.chainRules.IsEIP150, contract.Gas, 0, stack.Back(0))
+		if err != nil {
+			return 0, err
+		}
+		charged := coldCost + delegateCost + intrinsic
+		contract.Gas += charged
+		total, overflow := math.SafeAdd(charged, evm.callGasTemp)
+		if overflow {
+			return 0, ErrGasUintOverflow
+		}
+		return total, nil
 	}
 }
