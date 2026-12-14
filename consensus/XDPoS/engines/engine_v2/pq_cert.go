@@ -23,13 +23,13 @@ const pqCertByteCap = 108 * hybridSealSize
 // voteMessage is M' of a vote (tag xone/vote-v2).
 func (x *XDPoS_v2) voteMessage(info *types.BlockInfo, gap uint64) []byte {
 	payload, _ := rlp.EncodeToBytes(&types.VoteForSign{ProposedBlockInfo: info, GapNumber: gap})
-	return hybridMessage("xone/vote-v2", x.hybridSpec().alg, x.chainConfig.ChainID.Uint64(), x.genesisHash(), payload)
+	return hybridMessage("xone/vote-v2", x.roleSpec(gap).alg, x.chainConfig.ChainID.Uint64(), x.genesisHash(), payload)
 }
 
 // timeoutMessage is M' of a timeout (tag xone/timeout-v2).
 func (x *XDPoS_v2) timeoutMessage(round types.Round, gap uint64) []byte {
 	payload, _ := rlp.EncodeToBytes(&types.TimeoutForSign{Round: round, GapNumber: gap})
-	return hybridMessage("xone/timeout-v2", x.hybridSpec().alg, x.chainConfig.ChainID.Uint64(), x.genesisHash(), payload)
+	return hybridMessage("xone/timeout-v2", x.roleSpec(gap).alg, x.chainConfig.ChainID.Uint64(), x.genesisHash(), payload)
 }
 
 // pqCertEpoch returns the gap block and registry epoch index of the epoch in
@@ -121,7 +121,7 @@ func (x *XDPoS_v2) verifyRoleSignature(chain consensus.ChainReader, role, gap ui
 	if err != nil {
 		return false, common.Address{}, err
 	}
-	spec := x.hybridSpec()
+	spec := x.roleSpec(gap)
 	who, err := hybridSignerAlg(pqRoleNames[role], sig, digest, msg(), keys, spec.alg, spec.total)
 	if err != nil {
 		return false, who, err
@@ -165,8 +165,8 @@ func (x *XDPoS_v2) verifyPoolSignatures(chain consensus.ChainReader, role, gap u
 	}
 	var errs []error
 	for i, sig := range sigs {
-		spec := x.hybridSpec()
-		one, who, herr := hybridCertSignersAlg(pqRoleNames[role], []types.Signature{sig}, digest, msg, keys, spec.alg, spec.total, x.certByteCap())
+		spec := x.roleSpec(gap)
+		one, who, herr := hybridCertSignersAlg(pqRoleNames[role], []types.Signature{sig}, digest, msg, keys, spec.alg, spec.total, spec.certCap)
 		if herr != nil {
 			errs = append(errs, fmt.Errorf("verify sig %d: %w", i, herr))
 			continue
@@ -199,8 +199,8 @@ func (x *XDPoS_v2) hybridQCSigners(chain consensus.ChainReader, qc *types.Quorum
 		}
 	}
 	digest := types.VoteSigHash(&types.VoteForSign{ProposedBlockInfo: qc.ProposedBlockInfo, GapNumber: qc.GapNumber})
-	spec := x.hybridSpec()
-	sigs, signers, err := hybridCertSignersAlg("vote", qc.Signatures, digest, x.voteMessage(qc.ProposedBlockInfo, qc.GapNumber), keys, spec.alg, spec.total, x.certByteCap())
+	spec := x.roleSpec(qc.GapNumber)
+	sigs, signers, err := hybridCertSignersAlg("vote", qc.Signatures, digest, x.voteMessage(qc.ProposedBlockInfo, qc.GapNumber), keys, spec.alg, spec.total, spec.certCap)
 	if err != nil {
 		return nil, err
 	}

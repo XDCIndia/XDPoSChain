@@ -272,6 +272,11 @@ type Message struct {
 	// - From is not verified to be an EOA
 	// - GasLimit is not checked against the protocol defined tx gaslimit
 	SkipTransactionChecks bool
+
+	// PQ is the inner data of a type 0x50 transaction (lab only), nil for
+	// every other type. Block execution checks both signatures against the
+	// registry and charges its extra intrinsic gas.
+	PQ *types.PQTx
 }
 
 // TransactionToMessage converts a transaction into a Message.
@@ -306,6 +311,18 @@ func TransactionToMessage(tx *types.Transaction, s types.Signer, balanceFee, blo
 		if msg.GasPrice.Cmp(msg.GasFeeCap) > 0 {
 			msg.GasPrice = msg.GasFeeCap
 		}
+	}
+
+	if p := tx.PQInner(); p != nil {
+		// Lab only: refused on chains 50 and 51, before pqTxBlock and on
+		// every route that skips the EVM (sign, randomize, XDCx).
+		if chainConfig == nil || !pqActiveAt(chainConfig, blockNumber) {
+			return nil, fmt.Errorf("%w: type 0x50 is not active at block %v", ErrTxTypeNotSupported, blockNumber)
+		}
+		if tx.IsSpecialTransaction() || routeTransaction(chainConfig, blockNumber, tx) != routeEVM {
+			return nil, fmt.Errorf("%w: type 0x50 to %v takes no special route", ErrTxTypeNotSupported, tx.To())
+		}
+		msg.PQ = p
 	}
 
 	var err error
@@ -517,6 +534,15 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 	// 6. caller has enough balance to cover asset transfer for **topmost** call
 
 	rules := st.evm.ChainConfig().Rules(st.evm.Context.BlockNumber)
+	// Type 0x50 (lab only): the registry transition and both signatures
+	// against the state before the transaction. Fails closed.
+	var pq *pqInBlock
+	if st.msg.PQ != nil {
+		var err error
+		if pq, err = pqValidate(st.evm, st.msg.PQ, st.msg.From); err != nil {
+			return nil, err
+		}
+	}
 	// Check clauses 1-3, buy gas if everything is correct
 	if err := st.preCheck(rules); err != nil {
 		return nil, err
@@ -545,6 +571,13 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 	if err != nil {
 		return nil, err
 	}
+	if pq != nil {
+		extra := pq.gas.Regular + pq.gas.State
+		if extra < pq.gas.Regular || gas+extra < gas {
+			return nil, ErrGasUintOverflow
+		}
+		gas += extra
+	}
 	if st.gasRemaining < gas {
 		return nil, fmt.Errorf("%w: have %d, want %d", ErrIntrinsicGas, st.gasRemaining, gas)
 	}
@@ -557,6 +590,9 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 		}
 		if err != nil {
 			return nil, err
+		}
+		if pq != nil {
+			floorDataGas += pq.gas.Regular
 		}
 		if msg.GasLimit < floorDataGas {
 			return nil, fmt.Errorf("%w: have %d, want %d", ErrFloorDataGas, msg.GasLimit, floorDataGas)
@@ -643,6 +679,11 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 		}
 	}
 
+	// Type 0x50: a registration takes effect whatever the call did.
+	if pq != nil {
+		pqApplyWrites(st.state, pq.writes)
+	}
+
 	// Record the gas used excluding gas refunds. This value represents the actual
 	// gas allowance required to complete execution.
 	peakGasUsed := st.gasUsed()
@@ -696,6 +737,10 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 		stateGasUsed += st.evm.StateGasAccumulator
 	} else {
 		stateGasUsed = 0
+	}
+	// Type 0x50: the registry state gas is intrinsic and stays on revert.
+	if pq != nil {
+		stateGasUsed += pq.gas.State
 	}
 
 	return &ExecutionResult{

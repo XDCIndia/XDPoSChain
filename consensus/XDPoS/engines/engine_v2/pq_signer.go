@@ -190,6 +190,9 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 // signVoteHybrid signs a vote, using hybrid signing in hybrid epochs and the
 // classical path otherwise. Called by sendVote.
 func (x *XDPoS_v2) signVoteHybrid(chain consensus.ChainReader, blockInfo *types.BlockInfo, gapNumber uint64) (types.Signature, error) {
+	if x.pqBackupGap(gapNumber) {
+		return nil, errPQBackupSigning
+	}
 	index, hybrid := x.pqGapEpoch(gapNumber)
 	if hybrid {
 		var err error
@@ -211,6 +214,9 @@ func (x *XDPoS_v2) signVoteHybrid(chain consensus.ChainReader, blockInfo *types.
 // signTimeoutHybrid signs a timeout, using hybrid signing in hybrid epochs and
 // the classical path otherwise. Called by sendTimeout.
 func (x *XDPoS_v2) signTimeoutHybrid(chain consensus.ChainReader, round types.Round, gapNumber uint64) (types.Signature, error) {
+	if x.pqBackupGap(gapNumber) {
+		return nil, errPQBackupSigning
+	}
 	index, hybrid := x.pqGapEpoch(gapNumber)
 	if hybrid {
 		var err error

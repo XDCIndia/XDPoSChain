@@ -242,6 +242,9 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, tra
 		if err != nil {
 			return nil, nil, 0, err
 		}
+		if err := PQRefusesClassical(p.config, blockNumber, parentState, tx, msg.From); err != nil {
+			return nil, nil, 0, fmt.Errorf("could not apply tx %d [%v]: %w", i, tx.Hash().Hex(), err)
+		}
 		statedb.SetTxContext(tx.Hash(), i)
 
 		// Amsterdam (EIP-8037): sign and empty tx receipts must carry the
@@ -409,6 +412,9 @@ func (p *StateProcessor) ProcessBlockNoValidator(cBlock *CalculatedBlock, stated
 		msg, err := TransactionToMessage(tx, signer, balanceFee, blockNumber, header.BaseFee, p.config)
 		if err != nil {
 			return nil, nil, 0, err
+		}
+		if err := PQRefusesClassical(p.config, blockNumber, parentState, tx, msg.From); err != nil {
+			return nil, nil, 0, fmt.Errorf("could not apply tx %d [%v]: %w", i, tx.Hash().Hex(), err)
 		}
 		statedb.SetTxContext(tx.Hash(), i)
 
@@ -611,6 +617,12 @@ func ApplyTransactionGas(tokensFee map[common.Address]*big.Int, evm *vm.EVM, gp 
 	signer := types.MakeSigner(evm.ChainConfig(), header.Number)
 	msg, err := TransactionToMessage(tx, signer, balanceFee, header.Number, header.BaseFee, evm.ChainConfig())
 	if err != nil {
+		return nil, 0, 0, 0, false, err
+	}
+	// The miner path has no parent snapshot here; the current state refuses
+	// at least what the parent state refuses, so it never builds a block that
+	// import refuses.
+	if err := PQRefusesClassical(evm.ChainConfig(), header.Number, statedb, tx, msg.From); err != nil {
 		return nil, 0, 0, 0, false, err
 	}
 	return ApplyTransactionWithEVM(msg, gp, statedb, header.Number, header.Hash(), tx, usedGas, evm, balanceFee)
