@@ -41,6 +41,25 @@ func ParseDelegation(b []byte) (common.Address, bool) {
 	return common.BytesToAddress(b[len(DelegationPrefix):]), true
 }
 
+// RetiredDelegationPrefix is the EIP-7851 indicator of an account that has
+// retired its ECDSA key and delegates to another account (xOne PQ lab
+// devnets under Bogota only; see core/vm/eip7851_xone.go).
+var RetiredDelegationPrefix = []byte{0xef, 0x01, 0x01}
+
+// ParseRetiredDelegation tries to parse the delegate of an EIP-7851
+// 0xef0101 indicator.
+func ParseRetiredDelegation(b []byte) (common.Address, bool) {
+	if len(b) != 23 || !bytes.HasPrefix(b, RetiredDelegationPrefix) {
+		return common.Address{}, false
+	}
+	return common.BytesToAddress(b[len(RetiredDelegationPrefix):]), true
+}
+
+// AddressToRetiredDelegation is the EIP-7851 indicator 0xef0101 || addr.
+func AddressToRetiredDelegation(addr common.Address) []byte {
+	return append(append([]byte{}, RetiredDelegationPrefix...), addr.Bytes()...)
+}
+
 // AddressToDelegation adds the delegation prefix to the specified address.
 func AddressToDelegation(addr common.Address) []byte {
 	return append(DelegationPrefix, addr.Bytes()...)

@@ -133,6 +133,9 @@ type EVM struct {
 
 	readOnly   bool   // Whether to throw on stateful modifications
 	returnData []byte // Last CALL's return data for subsequent reuse
+
+	// xoneBogota is set on the xOne PQ lab devnets under Bogota (EIP-7851).
+	xoneBogota bool
 }
 
 // NewEVM constructs an EVM instance with the supplied block context, state
@@ -150,8 +153,11 @@ func NewEVM(blockCtx BlockContext, statedb StateDB, tradingStateDB *tradingstate
 		jumpDests:      newMapJumpDests(),
 	}
 	evm.precompiles = activePrecompiledContracts(evm.chainRules)
+	evm.xoneBogota = XOneBogota(chainConfig, blockCtx.BlockNumber, blockCtx.Time)
 
 	switch {
+	case evm.xoneBogota:
+		evm.table = &xoneBogotaInstructionSet // EIP-7851, lab devnets only
 	case evm.chainRules.IsAmsterdam:
 		evm.table = &amsterdamInstructionSet
 	case evm.chainRules.IsOsaka:
@@ -588,7 +594,7 @@ func (evm *EVM) resolveCode(addr common.Address) []byte {
 	if !evm.chainRules.IsPrague {
 		return code
 	}
-	if target, ok := types.ParseDelegation(code); ok {
+	if target, ok := evm.ParseCallDelegation(code); ok {
 		// Note we only follow one level of delegation.
 		return evm.StateDB.GetCode(target)
 	}
@@ -602,7 +608,7 @@ func (evm *EVM) resolveCode(addr common.Address) []byte {
 func (evm *EVM) resolveCodeHash(addr common.Address) common.Hash {
 	if evm.chainRules.IsPrague {
 		code := evm.StateDB.GetCode(addr)
-		if target, ok := types.ParseDelegation(code); ok {
+		if target, ok := evm.ParseCallDelegation(code); ok {
 			// Note we only follow one level of delegation.
 			return evm.StateDB.GetCodeHash(target)
 		}

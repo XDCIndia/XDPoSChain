@@ -670,7 +670,7 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 			// the account was deployed during this transaction. To handle correctly,
 			// simply wait until the final state of delegations is determined before
 			// performing the resolution and warming.
-			if addr, ok := types.ParseDelegation(st.state.GetCode(*msg.To)); ok {
+			if addr, ok := st.evm.ParseCallDelegation(st.state.GetCode(*msg.To)); ok {
 				st.state.AddAddressToAccessList(addr)
 			}
 
