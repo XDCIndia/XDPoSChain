@@ -316,8 +316,75 @@ func init() {
 	}
 }
 
+// pqFixedMLDSA87Addr is the fixed-layout ML-DSA-87 verifier. Input is exactly
+// 7,251 bytes: message(32) || signature(4,627) || public key(2,592).
+var pqFixedMLDSA87Addr = common.BytesToAddress([]byte{0x00, 0x26})
+
+// pqFixedMLDSA44Addr is the fixed-layout ML-DSA-44 verifier. Input is exactly
+// 3,764 bytes: public key(1,312) || message(32) || signature(2,420).
+var pqFixedMLDSA44Addr = common.BytesToAddress([]byte{0x01, 0x01})
+
+type pqFixedVerify struct {
+	id     uint16
+	msgAt  int
+	sigAt  int
+	pkAt   int
+	msgLen int
+	sigLen int
+	pkLen  int
+	total  int
+}
+
+func (p *pqFixedVerify) RequiredGas(input []byte) uint64 {
+	gas, ok := pqsig.VerifyGas(p.id, 0, true)
+	if !ok {
+		return 0
+	}
+	return gas
+}
+
+func (p *pqFixedVerify) Name() string { return "pq-fixed-verify" }
+
+func (p *pqFixedVerify) Run(input []byte) ([]byte, error) {
+	result := make([]byte, 32)
+	if len(input) == p.total {
+		msg := input[p.msgAt : p.msgAt+p.msgLen]
+		sig := input[p.sigAt : p.sigAt+p.sigLen]
+		pk := input[p.pkAt : p.pkAt+p.pkLen]
+		if pqsig.Verify(p.id, pk, msg, sig) == pqsig.StatusOK {
+			result[31] = 1
+		}
+	}
+	return result, nil
+}
+
+func pqFixedMLDSA87() *pqFixedVerify {
+	row, _ := pqsig.Lookup(pqsig.AlgMLDSA87)
+	return &pqFixedVerify{
+		id: pqsig.AlgMLDSA87, msgAt: 0, msgLen: 32,
+		sigAt: 32, sigLen: row.SignatureSize,
+		pkAt: 32 + row.SignatureSize, pkLen: row.PublicKeySize,
+		total: 32 + row.SignatureSize + row.PublicKeySize,
+	}
+}
+
+func pqFixedMLDSA44() *pqFixedVerify {
+	row, _ := pqsig.Lookup(pqsig.AlgMLDSA44)
+	return &pqFixedVerify{
+		id: pqsig.AlgMLDSA44, pkAt: 0, pkLen: row.PublicKeySize,
+		msgAt: row.PublicKeySize, msgLen: 32,
+		sigAt: row.PublicKeySize + 32, sigLen: row.SignatureSize,
+		total: row.PublicKeySize + 32 + row.SignatureSize,
+	}
+}
+
 func activePrecompiledContracts(rules params.Rules) PrecompiledContracts {
 	switch {
+	case rules.IsPQFixedVerify:
+		out := maps.Clone(PrecompiledContractsPQ)
+		out[pqFixedMLDSA87Addr] = pqFixedMLDSA87()
+		out[pqFixedMLDSA44Addr] = pqFixedMLDSA44()
+		return out
 	case rules.IsPQBlock:
 		return PrecompiledContractsPQ
 	case rules.IsOsaka:
@@ -345,6 +412,8 @@ func ActivePrecompiledContracts(rules params.Rules) PrecompiledContracts {
 // ActivePrecompiles returns the precompile addresses enabled with the current configuration.
 func ActivePrecompiles(rules params.Rules) []common.Address {
 	switch {
+	case rules.IsPQFixedVerify:
+		return append(append([]common.Address{}, PrecompiledAddressesPQ...), pqFixedMLDSA87Addr, pqFixedMLDSA44Addr)
 	case rules.IsPQBlock:
 		return PrecompiledAddressesPQ
 	case rules.IsOsaka:
