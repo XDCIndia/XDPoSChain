@@ -243,6 +243,26 @@ func (c *ChainConfig) IsPQConsensus(num *big.Int) bool {
 	return isForked(c.PQConsensusBlock, num)
 }
 
+// IsPQTx returns whether num is at or past the type 0x50 activation block.
+func (c *ChainConfig) IsPQTx(num *big.Int) bool {
+	return isForked(c.PQTxBlock, num)
+}
+
+// IsPQFixedVerify returns whether the fixed-layout verifiers are active.
+func (c *ChainConfig) IsPQFixedVerify(num *big.Int) bool {
+	return isForked(c.PQFixedVerifyBlock, num) && c.IsPQTx(num) && c.IsPQBlock(num)
+}
+
+// IsPQBackup returns whether num is at or past the backup switch block.
+func (c *ChainConfig) IsPQBackup(num *big.Int) bool {
+	return isForked(c.PQBackupSwitchBlock, num)
+}
+
+// IsPQStrict returns whether num is at or past the strict registry block.
+func (c *ChainConfig) IsPQStrict(num *big.Int) bool {
+	return isForked(c.PQStrictBlock, num)
+}
+
 // GasTable returns the gas table corresponding to the current phase (homestead or homestead reprice).
 //
 // The returned GasTable's fields shouldn't, under any circumstances, be changed.
@@ -289,6 +309,10 @@ type Rules struct {
 	IsAmsterdam      bool
 	IsPQBlock        bool
 	IsPQConsensus    bool
+	IsPQTx           bool
+	IsPQFixedVerify  bool
+	IsPQBackup       bool
+	IsPQStrict       bool
 }
 
 // Rules returns the fork rules that apply at the given block number.
@@ -328,5 +352,9 @@ func (c *ChainConfig) Rules(num *big.Int) Rules {
 		IsAmsterdam:      c.IsAmsterdam(num),
 		IsPQBlock:        c.IsPQBlock(num),
 		IsPQConsensus:    c.IsPQConsensus(num),
+		IsPQTx:           c.IsPQTx(num),
+		IsPQFixedVerify:  c.IsPQFixedVerify(num),
+		IsPQBackup:       c.IsPQBackup(num),
+		IsPQStrict:       c.IsPQStrict(num),
 	}
 }

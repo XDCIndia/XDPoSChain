@@ -278,11 +278,39 @@ var generatedChainConfigBuiltInBackfillForkBlockFields = []chainConfigBigIntFiel
 		bind:        func(c *ChainConfig) **big.Int { return &c.PQBlock },
 	},
 	{
+		name:        "PQTxBlock",
+		jsonKey:     "pqTxBlock",
+		xdcSpecific: true,
+		get:         func(c *ChainConfig) *big.Int { return c.PQTxBlock },
+		bind:        func(c *ChainConfig) **big.Int { return &c.PQTxBlock },
+	},
+	{
+		name:        "PQFixedVerifyBlock",
+		jsonKey:     "pqFixedVerifyBlock",
+		xdcSpecific: true,
+		get:         func(c *ChainConfig) *big.Int { return c.PQFixedVerifyBlock },
+		bind:        func(c *ChainConfig) **big.Int { return &c.PQFixedVerifyBlock },
+	},
+	{
 		name:        "PQConsensusBlock",
 		jsonKey:     "pqConsensusBlock",
 		xdcSpecific: true,
 		get:         func(c *ChainConfig) *big.Int { return c.PQConsensusBlock },
 		bind:        func(c *ChainConfig) **big.Int { return &c.PQConsensusBlock },
+	},
+	{
+		name:        "PQBackupSwitchBlock",
+		jsonKey:     "pqBackupSwitchBlock",
+		xdcSpecific: true,
+		get:         func(c *ChainConfig) *big.Int { return c.PQBackupSwitchBlock },
+		bind:        func(c *ChainConfig) **big.Int { return &c.PQBackupSwitchBlock },
+	},
+	{
+		name:        "PQStrictBlock",
+		jsonKey:     "pqStrictBlock",
+		xdcSpecific: true,
+		get:         func(c *ChainConfig) *big.Int { return c.PQStrictBlock },
+		bind:        func(c *ChainConfig) **big.Int { return &c.PQStrictBlock },
 	},
 }
 
@@ -457,6 +485,14 @@ var generatedChainConfigForkOrderFieldDefs = []struct {
 		optional: alwaysOptionalChainConfigForkOrderField,
 	},
 	{
+		name:     "PQTxBlock",
+		optional: alwaysOptionalChainConfigForkOrderField,
+	},
+	{
+		name:     "PQFixedVerifyBlock",
+		optional: alwaysOptionalChainConfigForkOrderField,
+	},
+	{
 		name:     "TIPEpochHalvingBlock",
 		optional: alwaysOptionalChainConfigForkOrderField,
 	},
@@ -466,6 +502,14 @@ var generatedChainConfigForkOrderFieldDefs = []struct {
 	},
 	{
 		name:     "PQConsensusBlock",
+		optional: alwaysOptionalChainConfigForkOrderField,
+	},
+	{
+		name:     "PQBackupSwitchBlock",
+		optional: alwaysOptionalChainConfigForkOrderField,
+	},
+	{
+		name:     "PQStrictBlock",
 		optional: alwaysOptionalChainConfigForkOrderField,
 	},
 }

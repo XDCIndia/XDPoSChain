@@ -29,6 +29,7 @@ import (
 	"strings"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
+	"github.com/XinFinOrg/XDPoSChain/common/hexutil"
 	"github.com/XinFinOrg/XDPoSChain/consensus"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/utils"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
@@ -425,6 +426,56 @@ func (api *API) NetworkInformation() NetworkInformation {
 // GetConfig returns the current and scheduled chain configuration view.
 func (api *API) GetConfig(ctx context.Context) (*chainconfigview.ConfigResponse, error) {
 	return chainconfigview.Build(ctx, configBackend{chain: api.chain})
+}
+
+// PQSchedule is the XDPoS_getPqSchedule result. A nil block is JSON null.
+type PQSchedule struct {
+	ChainID             *hexutil.Big `json:"chainId"`
+	PQBlock             *hexutil.Big `json:"pqBlock"`
+	PQConsensusBlock    *hexutil.Big `json:"pqConsensusBlock"`
+	PQStrictBlock       *hexutil.Big `json:"pqStrictBlock"`
+	PQTxBlock           *hexutil.Big `json:"pqTxBlock"`
+	PQFixedVerifyBlock  *hexutil.Big `json:"pqFixedVerifyBlock"`
+	PQBackupSwitchBlock *hexutil.Big `json:"pqBackupSwitchBlock"`
+	PQDevnetBuild       bool         `json:"pqDevnetBuild"`
+	Head                *hexutil.Big `json:"head"`
+	PQTxActiveNext      bool         `json:"pqTxActiveNext"`
+}
+
+// GetPqSchedule reports the PQ rows of the running chain.
+func (api *API) GetPqSchedule() *PQSchedule {
+	if api == nil || api.chain == nil || api.chain.Config() == nil {
+		return &PQSchedule{}
+	}
+	cfg := api.chain.Config()
+	var head *big.Int
+	if h := api.chain.CurrentHeader(); h != nil && h.Number != nil {
+		head = h.Number
+	}
+	next := false
+	if cfg.PQTxBlock != nil && head != nil {
+		nxt := new(big.Int).Add(head, big.NewInt(1))
+		next = nxt.Cmp(cfg.PQTxBlock) >= 0
+	}
+	return &PQSchedule{
+		ChainID:             pqQty(cfg.ChainID),
+		PQBlock:             pqQty(cfg.PQBlock),
+		PQConsensusBlock:    pqQty(cfg.PQConsensusBlock),
+		PQStrictBlock:       pqQty(cfg.PQStrictBlock),
+		PQTxBlock:           pqQty(cfg.PQTxBlock),
+		PQFixedVerifyBlock:  pqQty(cfg.PQFixedVerifyBlock),
+		PQBackupSwitchBlock: pqQty(cfg.PQBackupSwitchBlock),
+		PQDevnetBuild:       cfg.PQBlock != nil,
+		Head:                pqQty(head),
+		PQTxActiveNext:      next,
+	}
+}
+
+func pqQty(n *big.Int) *hexutil.Big {
+	if n == nil {
+		return nil
+	}
+	return (*hexutil.Big)(new(big.Int).Set(n))
 }
 
 /*

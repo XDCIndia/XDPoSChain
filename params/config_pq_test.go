@@ -23,6 +23,14 @@ var qnet5051Forks = map[string]int64{
 func qnet5051Config(t *testing.T) *ChainConfig {
 	t.Helper()
 	cfg := TestnetChainConfig.Clone()
+	// The synthetic schedule uses chain 5051's block numbers. The V2 switch of
+	// the testnet config is far later, so point it at the early switch these
+	// rows sit above.
+	if cfg.XDPoS != nil && cfg.XDPoS.V2 != nil {
+		cfg.XDPoS.V2.SwitchBlock = big.NewInt(900)
+		cfg.XDPoS.V2.SwitchEpoch = 1
+	}
+	cfg.ChainID = big.NewInt(5051)
 	for _, field := range chainConfigForkBlockFields {
 		if v, ok := qnet5051Forks[field.jsonKey]; ok {
 			field.set(cfg, big.NewInt(v))

@@ -85,6 +85,23 @@ type ChainConfig struct {
 	AmsterdamBlock   *big.Int `json:"amsterdamBlock,omitempty"`
 	PQBlock          *big.Int `json:"pqBlock,omitempty"`          // PQ precompile activation (0x0113, 0x0115)
 	PQConsensusBlock *big.Int `json:"pqConsensusBlock,omitempty"` // Hybrid seal switch block
+	// PQTxBlock is the first block that accepts type 0x50. It is after PQBlock.
+	PQTxBlock *big.Int `json:"pqTxBlock,omitempty"`
+	// PQFixedVerifyBlock activates the fixed-layout verifiers and the measured
+	// type 0x50 gas of ML-DSA-44 and ML-DSA-87. Nil means never.
+	PQFixedVerifyBlock *big.Int `json:"pqFixedVerifyBlock,omitempty"`
+	// PQBackupSwitchBlock switches vote and timeout signatures to the backup key.
+	PQBackupSwitchBlock *big.Int `json:"pqBackupSwitchBlock,omitempty"`
+	// PQStrictBlock refuses a masternode with no registered key from that epoch.
+	PQStrictBlock *big.Int `json:"pqStrictBlock,omitempty"`
+	// XonePQPolicy narrows the consensus pair and the account schemes.
+	XonePQPolicy *PQPolicy `json:"xonePqPolicy,omitempty"`
+	// XonePQProfileLab selects a lab profile pair. It is not the hybrid pair above.
+	XonePQProfileLab *PQProfileLab `json:"xonePqProfileLab,omitempty"`
+	// BogotaTime is the timestamp at which frame transactions start. Nil means never.
+	BogotaTime *uint64 `json:"bogotaTime,omitempty"`
+	// XDCFrameFeeRule is "burn" or "coinbase". An absent key means coinbase once BogotaTime is set.
+	XDCFrameFeeRule string `json:"xdcFrameFeeRule,omitempty"`
 
 	TIP2019Block                *big.Int `json:"tip2019Block,omitempty"`
 	TIPSigningBlock             *big.Int `json:"tipSigningBlock,omitempty"`
@@ -342,6 +359,12 @@ func (c *ChainConfig) Clone() *ChainConfig {
 	for _, field := range chainConfigTopLevelFields {
 		field.clone(&clone, c)
 	}
+	clone.XonePQPolicy = c.XonePQPolicy.clone()
+	clone.XonePQProfileLab = c.XonePQProfileLab.clone()
+	if c.BogotaTime != nil {
+		bogota := *c.BogotaTime
+		clone.BogotaTime = &bogota
+	}
 	clone.runtime = c.runtime.clone()
 	return &clone
 }
@@ -412,6 +435,15 @@ func (c *ChainConfig) Equal(other *ChainConfig) bool {
 		return false
 	}
 	if !chainConfigSemanticCliqueEqual(c.Clique, other.Clique) {
+		return false
+	}
+	if !c.XonePQPolicy.equal(other.XonePQPolicy) || !c.XonePQProfileLab.equal(other.XonePQProfileLab) {
+		return false
+	}
+	if (c.BogotaTime == nil) != (other.BogotaTime == nil) || (c.BogotaTime != nil && *c.BogotaTime != *other.BogotaTime) {
+		return false
+	}
+	if c.XDCFrameFeeRule != other.XDCFrameFeeRule {
 		return false
 	}
 	return chainConfigSemanticXDPoSEqual(c.XDPoS, other.XDPoS)
@@ -786,6 +818,9 @@ func (c *ChainConfig) checkConfigForkOrder(withHints bool) error {
 			return fmt.Errorf("invalid chain config: %w: XDPoS.V2.SwitchBlock %v not aligned to XDPoS.Epoch %d", ErrWrongForkSwitchOrder, c.XDPoS.V2.SwitchBlock, c.XDPoS.Epoch)
 		}
 	}
+	if err := c.validatePQRows(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -1078,8 +1113,20 @@ func (c *ChainConfig) ActiveForks(block *big.Int) []string {
 	if c.IsPQBlock(block) {
 		activeForks = append(activeForks, "PQ")
 	}
+	if c.IsPQBackup(block) {
+		activeForks = append(activeForks, "PQBackup")
+	}
 	if c.IsPQConsensus(block) {
 		activeForks = append(activeForks, "PQConsensus")
+	}
+	if c.IsPQFixedVerify(block) {
+		activeForks = append(activeForks, "PQFixedVerify")
+	}
+	if c.IsPQStrict(block) {
+		activeForks = append(activeForks, "PQStrict")
+	}
+	if c.IsPQTx(block) {
+		activeForks = append(activeForks, "PQTx")
 	}
 	if c.IsPetersburg(block) {
 		activeForks = append(activeForks, "Petersburg")

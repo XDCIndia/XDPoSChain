@@ -1624,7 +1624,11 @@ func activeForksLegacyMapSort(c *ChainConfig, block *big.Int) []string {
 		"Osaka":                  c.IsOsaka(block),
 		"Amsterdam":              c.IsAmsterdam(block),
 		"PQ":                     c.IsPQBlock(block),
+		"PQBackup":               c.IsPQBackup(block),
 		"PQConsensus":            c.IsPQConsensus(block),
+		"PQFixedVerify":          c.IsPQFixedVerify(block),
+		"PQStrict":               c.IsPQStrict(block),
+		"PQTx":                   c.IsPQTx(block),
 	}
 	activeForks := make([]string, 0)
 	for fork, active := range features {

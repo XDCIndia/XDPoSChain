@@ -530,6 +530,59 @@ var chainConfigTopLevelFields = func() []chainConfigTopLevelField {
 				return cfg.XDPoS != nil
 			},
 		},
+		chainConfigTopLevelField{
+			jsonKey: "xonePqPolicy",
+			clone: func(dst, src *ChainConfig) {
+				dst.XonePQPolicy = src.XonePQPolicy.clone()
+			},
+			marshalValue: func(cfg *ChainConfig) any {
+				return cfg.XonePQPolicy
+			},
+			shouldInferPresence: func(cfg *ChainConfig) bool {
+				return cfg.XonePQPolicy != nil
+			},
+		},
+		chainConfigTopLevelField{
+			jsonKey: "xonePqProfileLab",
+			clone: func(dst, src *ChainConfig) {
+				dst.XonePQProfileLab = src.XonePQProfileLab.clone()
+			},
+			marshalValue: func(cfg *ChainConfig) any {
+				return cfg.XonePQProfileLab
+			},
+			shouldInferPresence: func(cfg *ChainConfig) bool {
+				return cfg.XonePQProfileLab != nil
+			},
+		},
+		chainConfigTopLevelField{
+			jsonKey: "bogotaTime",
+			clone: func(dst, src *ChainConfig) {
+				if src.BogotaTime == nil {
+					dst.BogotaTime = nil
+					return
+				}
+				v := *src.BogotaTime
+				dst.BogotaTime = &v
+			},
+			marshalValue: func(cfg *ChainConfig) any {
+				return cfg.BogotaTime
+			},
+			shouldInferPresence: func(cfg *ChainConfig) bool {
+				return cfg.BogotaTime != nil
+			},
+		},
+		chainConfigTopLevelField{
+			jsonKey: "xdcFrameFeeRule",
+			clone: func(dst, src *ChainConfig) {
+				dst.XDCFrameFeeRule = src.XDCFrameFeeRule
+			},
+			marshalValue: func(cfg *ChainConfig) any {
+				return cfg.XDCFrameFeeRule
+			},
+			shouldInferPresence: func(cfg *ChainConfig) bool {
+				return cfg.XDCFrameFeeRule != ""
+			},
+		},
 	)
 	return fields
 }()

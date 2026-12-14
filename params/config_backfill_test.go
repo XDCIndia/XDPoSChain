@@ -147,7 +147,11 @@ func TestForEachChainConfigForkBlockCoversStandardAndXDCForks(t *testing.T) {
 		"TIPEpochHalvingBlock",
 		"TIPProportionalRewardBlock",
 		"PQBlock",
+		"PQTxBlock",
+		"PQFixedVerifyBlock",
 		"PQConsensusBlock",
+		"PQBackupSwitchBlock",
+		"PQStrictBlock",
 	}
 
 	if !reflect.DeepEqual(got, want) {
@@ -196,9 +200,13 @@ func TestForEachChainConfigForkOrderBlockCoversValidationOrder(t *testing.T) {
 		"OsakaBlock",
 		"AmsterdamBlock",
 		"PQBlock",
+		"PQTxBlock",
+		"PQFixedVerifyBlock",
 		"TIPEpochHalvingBlock",
 		"TIPProportionalRewardBlock",
 		"PQConsensusBlock",
+		"PQBackupSwitchBlock",
+		"PQStrictBlock",
 	}
 
 	if !reflect.DeepEqual(got, want) {

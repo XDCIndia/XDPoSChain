@@ -306,7 +306,7 @@
     "jsonKey": "tipEpochHalvingBlock",
     "backfillSet": "builtin",
     "xdcSpecific": true,
-    "forkOrder": 35,
+    "forkOrder": 37,
     "forkOrderOptional": true
   },
   {
@@ -314,7 +314,7 @@
     "jsonKey": "tipProportionalRewardBlock",
     "backfillSet": "builtin",
     "xdcSpecific": true,
-    "forkOrder": 36,
+    "forkOrder": 38,
     "forkOrderOptional": true
   },
   {
@@ -326,11 +326,43 @@
     "forkOrderOptional": true
   },
   {
+    "name": "PQTxBlock",
+    "jsonKey": "pqTxBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true,
+    "forkOrder": 35,
+    "forkOrderOptional": true
+  },
+  {
+    "name": "PQFixedVerifyBlock",
+    "jsonKey": "pqFixedVerifyBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true,
+    "forkOrder": 36,
+    "forkOrderOptional": true
+  },
+  {
     "name": "PQConsensusBlock",
     "jsonKey": "pqConsensusBlock",
     "backfillSet": "builtin",
     "xdcSpecific": true,
-    "forkOrder": 37,
+    "forkOrder": 39,
+    "forkOrderOptional": true
+  },
+  {
+    "name": "PQBackupSwitchBlock",
+    "jsonKey": "pqBackupSwitchBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true,
+    "forkOrder": 40,
+    "forkOrderOptional": true
+  },
+  {
+    "name": "PQStrictBlock",
+    "jsonKey": "pqStrictBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true,
+    "forkOrder": 41,
     "forkOrderOptional": true
   },
   {
