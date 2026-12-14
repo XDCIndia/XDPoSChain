@@ -151,7 +151,7 @@ func (x *XDPoS_v2) verifyVotes(chain consensus.ChainReader, votes map[common.Has
 				GapNumber:         v.GapNumber,
 			})
 			verified, masterNode, err := x.verifyRoleSignature(chain, pqRoleVote, v.GapNumber, signedVote,
-				func() []byte { return x.voteMessage(v.ProposedBlockInfo, v.GapNumber) }, v.Signature, masternodes)
+				func() []byte { return x.voteMessage(v.ProposedBlockInfo, v.GapNumber) }, v.Signature, masternodes, x.profileVote(v.ProposedBlockInfo, v.GapNumber))
 			if err != nil {
 				log.Warn("[verifyVotes] error while verifying vote signature", "err", err)
 				return
@@ -196,7 +196,7 @@ func (x *XDPoS_v2) onVotePoolThresholdReached(chain consensus.ChainReader, poole
 		GapNumber:         currentVoteMsg.(*types.Vote).GapNumber,
 	})
 	votedMsg := currentVoteMsg.(*types.Vote)
-	validSignatures, _, duplicates, err := x.verifyPoolSignatures(chain, pqRoleVote, votedMsg.GapNumber, signedVoteObj, x.voteMessage(votedMsg.ProposedBlockInfo, votedMsg.GapNumber), validSignatures, epochInfo.Masternodes)
+	validSignatures, _, duplicates, err := x.verifyPoolSignatures(chain, pqRoleVote, votedMsg.GapNumber, signedVoteObj, x.voteMessage(votedMsg.ProposedBlockInfo, votedMsg.GapNumber), validSignatures, epochInfo.Masternodes, x.profileVote(votedMsg.ProposedBlockInfo, votedMsg.GapNumber))
 	if err != nil {
 		log.Warn("[onVotePoolThresholdReached] some vote signatures failed verification, continuing with valid subset", "error", err)
 	}

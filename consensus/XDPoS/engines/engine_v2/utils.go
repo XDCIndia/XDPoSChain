@@ -85,6 +85,14 @@ func (x *XDPoS_v2) ecrecoverWith(header *types.Header) (common.Address, error) {
 	if address, known := x.signatures.Get(hash); known {
 		return address, nil
 	}
+	if x.profileActive(header.Number.Uint64()) {
+		signer, err := x.profileSealSignerHeaderOnly(header)
+		if err != nil {
+			return common.Address{}, err
+		}
+		x.signatures.Add(hash, signer)
+		return signer, nil
+	}
 	digest, ecSig, err := x.sealSignature(header)
 	if err != nil {
 		return common.Address{}, err

@@ -46,11 +46,6 @@ type PQActivation struct {
 	PQOnly       *uint64 `json:"pqOnly"`
 }
 
-// PQProfileLab is the lab profile row. Pair is "ecdsa+leanxmss" or "ecdsa+falcon512".
-type PQProfileLab struct {
-	Pair string `json:"pair"`
-}
-
 type schemeIDList []uint16
 
 func (s *schemeIDList) UnmarshalJSON(data []byte) error {
@@ -115,19 +110,6 @@ func (p *PQPolicy) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// UnmarshalJSON rejects a key this client does not know.
-func (p *PQProfileLab) UnmarshalJSON(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	type plain PQProfileLab
-	var decoded plain
-	if err := dec.Decode(&decoded); err != nil {
-		return err
-	}
-	*p = PQProfileLab(decoded)
-	return nil
-}
-
 func (p *PQPolicy) clone() *PQPolicy {
 	if p == nil {
 		return nil
@@ -149,14 +131,6 @@ func (p *PQPolicy) clone() *PQPolicy {
 	return &out
 }
 
-func (p *PQProfileLab) clone() *PQProfileLab {
-	if p == nil {
-		return nil
-	}
-	out := *p
-	return &out
-}
-
 func (p *PQPolicy) equal(o *PQPolicy) bool {
 	if p == nil || o == nil {
 		return p == nil && o == nil
@@ -170,13 +144,6 @@ func (p *PQPolicy) equal(o *PQPolicy) bool {
 	return sameUint64Ptr(p.Activation.Registration, o.Activation.Registration) &&
 		sameUint64Ptr(p.Activation.Hybrid, o.Activation.Hybrid) &&
 		sameUint64Ptr(p.Activation.PQOnly, o.Activation.PQOnly)
-}
-
-func (p *PQProfileLab) equal(o *PQProfileLab) bool {
-	if p == nil || o == nil {
-		return p == nil && o == nil
-	}
-	return p.Pair == o.Pair
 }
 
 func sameUint64Ptr(a, b *uint64) bool {
@@ -288,10 +255,13 @@ func (c *ChainConfig) validatePQRows() error {
 		return fmt.Errorf("invalid chain config: PQ rows require XDPoS")
 	}
 	if c.XonePQProfileLab != nil {
-		switch c.XonePQProfileLab.Pair {
-		case "ecdsa+leanxmss", "ecdsa+falcon512":
-		default:
-			return fmt.Errorf("invalid chain config: xonePqProfileLab.pair %q", c.XonePQProfileLab.Pair)
+		if err := c.validateProfileRow(); err != nil {
+			return err
+		}
+	}
+	if c.PQConsensusBlock != nil {
+		if err := c.validateConsensusAlg(); err != nil {
+			return err
 		}
 	}
 	epoch := c.pqEpoch()
