@@ -695,6 +695,15 @@ func (c *ChainConfig) checkConfigForkOrder(withHints bool) error {
 			return
 		}
 		cur := fork{name: name, block: block, optional: optional}
+		if c.xoneLabForkOrderExempt(name) {
+			// xOne lab chains keep the live TIPTRC21FeeBlock below the standard
+			// forks. It stays ordered against the XDC forks it follows and is not
+			// the baseline for the forks after it.
+			if block != nil && c.TIPXDCXCancellationFeeBlock != nil && c.TIPXDCXCancellationFeeBlock.Cmp(block) > 0 {
+				forkOrderErr = forkOrderError("TIPXDCXCancellationFeeBlock", c.TIPXDCXCancellationFeeBlock, name, block, "")
+			}
+			return
+		}
 		if lastFork.name != "" && lastFork.block != nil && cur.block != nil && lastFork.block.Cmp(cur.block) > 0 {
 			forkOrderErr = forkOrderError(lastFork.name, lastFork.block, cur.name, cur.block, unsetHint(cur.name))
 			return

@@ -937,5 +937,14 @@ var (
 		ChainID:        big.NewInt(5051),
 		AmsterdamBlock: big.NewInt(1750),
 		PQBlock:        big.NewInt(1801),
+		// The 5051 genesis file declares no system contract addresses. They get the
+		// values every other xOne lab chain (5052 to 5059) takes from the custom
+		// network backfill, so the six xOne lab genesis files load the same way.
+		TRC21IssuerSMC:         LocalnetChainConfig.TRC21IssuerSMC,
+		XDCXListingSMC:         LocalnetChainConfig.XDCXListingSMC,
+		RelayerRegistrationSMC: LocalnetChainConfig.RelayerRegistrationSMC,
+		LendingRegistrationSMC: LocalnetChainConfig.LendingRegistrationSMC,
+		// Same for the masternode cap: 108 seats, the value 5052 to 5059 receive.
+		XDPoS: &XDPoSConfig{MaxMasternodesV2: LocalnetChainConfig.XDPoS.MaxMasternodesV2},
 	}
 )
