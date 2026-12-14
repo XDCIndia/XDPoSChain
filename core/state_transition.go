@@ -657,6 +657,7 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 		st.state.SetNonce(msg.From, st.state.GetNonce(msg.From)+1, tracing.NonceChangeEoACall)
 
 		if vmerr == nil {
+			snapshot := st.state.Snapshot()
 			// Apply EIP-7702 authorizations.
 			if msg.SetCodeAuthorizations != nil {
 				for _, auth := range msg.SetCodeAuthorizations {
@@ -665,17 +666,38 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 				}
 			}
 
-			// Perform convenience warming of sender's delegation target. Although the
-			// sender is already warmed in Prepare(..), it's possible a delegation to
-			// the account was deployed during this transaction. To handle correctly,
-			// simply wait until the final state of delegations is determined before
-			// performing the resolution and warming.
-			if addr, ok := types.ParseDelegation(st.state.GetCode(*msg.To)); ok {
+			if st.evm.XOneSelfDelegate() {
+				// xOne PQ lab devnets under Bogota, as xOneRS and geth's
+				// Amsterdam EIP-2780: a delegated recipient pays for its
+				// delegation target (3000 cold, 100 warm) before the call,
+				// and a shortfall halts the transaction.
+				if target, ok := st.evm.ParseCallDelegation(st.state.GetCode(*msg.To)); ok {
+					cost := params.ColdAccountAccessAmsterdam
+					if st.state.AddressInAccessList(target) {
+						cost = params.WarmAccountAccessAmsterdam
+					}
+					if st.gasRemaining < cost {
+						st.state.RevertToSnapshot(snapshot)
+						st.gasRemaining = 0
+						vmerr = vm.ErrOutOfGas
+					} else {
+						st.gasRemaining -= cost
+						st.state.AddAddressToAccessList(target)
+					}
+				}
+			} else if addr, ok := st.evm.ParseCallDelegation(st.state.GetCode(*msg.To)); ok {
+				// Perform convenience warming of sender's delegation target. Although the
+				// sender is already warmed in Prepare(..), it's possible a delegation to
+				// the account was deployed during this transaction. To handle correctly,
+				// simply wait until the final state of delegations is determined before
+				// performing the resolution and warming.
 				st.state.AddAddressToAccessList(addr)
 			}
 
 			// Execute the transaction's call.
-			ret, st.gasRemaining, vmerr = st.evm.Call(msg.From, st.to(), msg.Data, st.gasRemaining, value)
+			if vmerr == nil {
+				ret, st.gasRemaining, vmerr = st.evm.Call(msg.From, st.to(), msg.Data, st.gasRemaining, value)
+			}
 		}
 	}
 
