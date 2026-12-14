@@ -51,6 +51,7 @@ const (
 	AccessListTxType = 0x01
 	DynamicFeeTxType = 0x02
 	SetCodeTxType    = 0x04
+	// PQTxType (0x50, lab only) is declared in tx_pq.go.
 )
 
 // Transaction is an Ethereum transaction.
@@ -200,6 +201,8 @@ func (tx *Transaction) decodeTyped(b []byte) (TxData, error) {
 		inner = new(DynamicFeeTx)
 	case SetCodeTxType:
 		inner = new(SetCodeTx)
+	case PQTxType:
+		inner = new(PQTx)
 	default:
 		return nil, ErrTxTypeNotSupported
 	}

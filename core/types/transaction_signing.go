@@ -189,6 +189,9 @@ func NewPragueSigner(chainId *big.Int) Signer {
 }
 
 func (s pragueSigner) Sender(tx *Transaction) (common.Address, error) {
+	if tx.Type() == PQTxType {
+		return s.pqSender(tx)
+	}
 	if tx.Type() != SetCodeTxType {
 		return s.londonSigner.Sender(tx)
 	}
@@ -209,6 +212,9 @@ func (s pragueSigner) Equal(s2 Signer) bool {
 }
 
 func (s pragueSigner) SignatureValues(tx *Transaction, sig []byte) (R, S, V *big.Int, err error) {
+	if tx.Type() == PQTxType {
+		return nil, nil, nil, ErrPQTxNoClassicalSigning
+	}
 	txdata, ok := tx.inner.(*SetCodeTx)
 	if !ok {
 		return s.londonSigner.SignatureValues(tx, sig)
@@ -229,6 +235,9 @@ func (s pragueSigner) SignatureValues(tx *Transaction, sig []byte) (R, S, V *big
 // Hash returns the hash to be signed by the sender.
 // It does not uniquely identify the transaction.
 func (s pragueSigner) Hash(tx *Transaction) common.Hash {
+	if p := tx.PQInner(); p != nil {
+		return p.SigningHash()
+	}
 	if tx.Type() != SetCodeTxType {
 		return s.londonSigner.Hash(tx)
 	}

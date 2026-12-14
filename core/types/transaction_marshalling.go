@@ -46,6 +46,12 @@ type txJSON struct {
 	S                    *hexutil.Big           `json:"s"`
 	YParity              *hexutil.Uint64        `json:"yParity,omitempty"`
 
+	// Type 0x50 (lab only): no v, r, s; the hybrid signature is auth.
+	Mode        *hexutil.Uint64 `json:"mode,omitempty"`
+	PQAlg       *hexutil.Uint64 `json:"pqAlg,omitempty"`
+	PQPublicKey *hexutil.Bytes  `json:"pqPublicKey,omitempty"`
+	Auth        *hexutil.Bytes  `json:"auth,omitempty"`
+
 	// Only used for encoding:
 	Hash common.Hash `json:"hash"`
 }
@@ -140,6 +146,22 @@ func (tx *Transaction) MarshalJSON() ([]byte, error) {
 		enc.S = (*hexutil.Big)(itx.S.ToBig())
 		yparity := itx.V.Uint64()
 		enc.YParity = (*hexutil.Uint64)(&yparity)
+
+	case *PQTx:
+		enc.ChainID = (*hexutil.Big)(new(big.Int).SetUint64(itx.ChainID))
+		enc.Nonce = (*hexutil.Uint64)(&itx.Nonce)
+		enc.To = tx.To()
+		enc.Gas = (*hexutil.Uint64)(&itx.Gas)
+		enc.MaxFeePerGas = (*hexutil.Big)(itx.GasFeeCap)
+		enc.MaxPriorityFeePerGas = (*hexutil.Big)(itx.GasTipCap)
+		enc.Value = (*hexutil.Big)(itx.Value)
+		enc.Input = (*hexutil.Bytes)(&itx.Data)
+		enc.AccessList = &itx.AccessList
+		mode, alg := uint64(itx.Mode), uint64(itx.PQAlg)
+		enc.Mode = (*hexutil.Uint64)(&mode)
+		enc.PQAlg = (*hexutil.Uint64)(&alg)
+		enc.PQPublicKey = (*hexutil.Bytes)(&itx.PQPublicKey)
+		enc.Auth = (*hexutil.Bytes)(&itx.Auth)
 	}
 	return json.Marshal(&enc)
 }
@@ -393,6 +415,40 @@ func (tx *Transaction) UnmarshalJSON(input []byte) error {
 			if err := sanityCheckSignature(vbig, itx.R.ToBig(), itx.S.ToBig(), false); err != nil {
 				return err
 			}
+		}
+
+	case PQTxType:
+		var itx PQTx
+		inner = &itx
+		if dec.ChainID == nil || !dec.ChainID.ToInt().IsUint64() {
+			return errors.New("missing or oversized field 'chainId' in type 0x50 transaction")
+		}
+		itx.ChainID = dec.ChainID.ToInt().Uint64()
+		if dec.Nonce == nil || dec.Gas == nil || dec.MaxPriorityFeePerGas == nil || dec.MaxFeePerGas == nil ||
+			dec.Value == nil || dec.Input == nil || dec.Mode == nil || dec.PQAlg == nil || dec.Auth == nil {
+			return errors.New("missing required field in type 0x50 transaction")
+		}
+		if uint64(*dec.Mode) > 0xff || uint64(*dec.PQAlg) > 0xffff {
+			return errors.New("'mode' or 'pqAlg' out of range in type 0x50 transaction")
+		}
+		itx.Nonce = uint64(*dec.Nonce)
+		itx.To = dec.To
+		itx.Gas = uint64(*dec.Gas)
+		itx.GasTipCap = (*big.Int)(dec.MaxPriorityFeePerGas)
+		itx.GasFeeCap = (*big.Int)(dec.MaxFeePerGas)
+		itx.Value = (*big.Int)(dec.Value)
+		itx.Data = *dec.Input
+		if dec.AccessList != nil {
+			itx.AccessList = *dec.AccessList
+		}
+		itx.Mode = uint8(*dec.Mode)
+		itx.PQAlg = uint16(*dec.PQAlg)
+		if dec.PQPublicKey != nil {
+			itx.PQPublicKey = *dec.PQPublicKey
+		}
+		itx.Auth = *dec.Auth
+		if err := itx.check(); err != nil {
+			return err
 		}
 
 	default:
