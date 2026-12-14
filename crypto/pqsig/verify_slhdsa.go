@@ -35,6 +35,37 @@ func slhID(id uint16) (slhdsa.ID, bool) {
 	}
 }
 
+// PublicFromSecret derives the encoded public key from the stored secret.
+// ML-DSA stores the 32-byte seed. SLH-DSA stores the full private key.
+func PublicFromSecret(id uint16, secret []byte) ([]byte, bool) {
+	row, ok := Lookup(id)
+	if !ok {
+		return nil, false
+	}
+	switch row.Family {
+	case FamilyMLDSA:
+		pk := PublicKeyMLDSA(id, secret)
+		return pk, pk != nil
+	case FamilySLHDSA:
+		sid, ok := slhID(id)
+		if !ok || len(secret) != row.SLHSecretSize {
+			return nil, false
+		}
+		sk := slhdsa.PrivateKey{ID: sid}
+		if sk.UnmarshalBinary(secret) != nil {
+			return nil, false
+		}
+		pub := sk.PublicKey()
+		b, err := pub.MarshalBinary()
+		if err != nil {
+			return nil, false
+		}
+		return b, true
+	default:
+		return nil, false
+	}
+}
+
 func verifySLHDSA(id uint16, pk, sig, msg []byte) bool {
 	sid, ok := slhID(id)
 	if !ok {

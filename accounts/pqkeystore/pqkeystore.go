@@ -38,7 +38,7 @@ const version = "xone-pq-1"
 var algNames = map[uint16]string{
 	0x0002: "ML-DSA-65",
 	0x0003: "ML-DSA-87",
-	0x0004: "SLH-DSA-SHAKE-128s",
+	0x0004: "SLH-DSA-SHA2-128s",
 	0x0005: "ML-KEM-768",
 }
 
@@ -90,6 +90,7 @@ type kdfParamsJ struct {
 
 type pqKeyFile struct {
 	Version       string     `json:"version"`
+	ID            string     `json:"id,omitempty"`
 	Algorithm     uint16     `json:"algorithm"`
 	AlgorithmName string     `json:"algorithm_name"`
 	PublicKey     string     `json:"public_key"`
@@ -201,6 +202,9 @@ func Decrypt(keyjson []byte, password string) (*DecryptedKey, error) {
 	if err := json.Unmarshal(keyjson, &f); err != nil {
 		return nil, fmt.Errorf("pqkeystore: %w", err)
 	}
+	if f.Version == versionV2 {
+		return decryptV2(&f, password)
+	}
 	if f.Version != version {
 		return nil, fmt.Errorf("pqkeystore: version %q is not %q", f.Version, version)
 	}
@@ -270,11 +274,13 @@ func Inspect(keyjson []byte) (algorithmName, publicKeyHex string, err error) {
 	if err := json.Unmarshal(keyjson, &f); err != nil {
 		return "", "", fmt.Errorf("pqkeystore: %w", err)
 	}
-	if f.Version != version {
+	if f.Version != version && f.Version != versionV2 {
 		return "", "", fmt.Errorf("pqkeystore: version %q is not %q", f.Version, version)
 	}
 	if _, ok := algNames[f.Algorithm]; !ok {
-		return "", "", fmt.Errorf("pqkeystore: unknown algorithm id 0x%04x", f.Algorithm)
+		if _, ok := storableRow(f.Algorithm); !ok {
+			return "", "", fmt.Errorf("pqkeystore: unknown algorithm id 0x%04x", f.Algorithm)
+		}
 	}
 	return f.AlgorithmName, f.PublicKey, nil
 }
