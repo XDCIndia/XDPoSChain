@@ -17,7 +17,7 @@ import (
 // The digest is computed in-process for each comparison and is never persisted
 // or exchanged, so the version byte has no cross-version path to fall back from:
 // a mixed version pair can only arise when a test injects its own encoder.
-const chainConfigDigestVersion byte = 4
+const chainConfigDigestVersion byte = 5
 
 func defaultHashChainConfigSemanticVersioned(cfg *params.ChainConfig) (byte, [32]byte) {
 	return chainConfigDigestVersion, hashChainConfigSemantic(cfg)
@@ -134,6 +134,48 @@ func (d *chainConfigDigest) writeChainConfig(cfg *params.ChainConfig) {
 	d.writeBool(cfg.Ethash != nil)
 	d.writeClique(cfg.Clique)
 	d.writeXDPoS(cfg.XDPoS)
+	d.writePQPolicy(cfg.XonePQPolicy)
+	d.writePQProfile(cfg.XonePQProfileLab)
+	d.writeOptionalUint64(cfg.BogotaTime)
+	d.writeString(cfg.XDCFrameFeeRule)
+}
+
+func (d *chainConfigDigest) writePQPolicy(p *params.PQPolicy) {
+	if !d.writeNilMarker(p == nil) {
+		return
+	}
+	d.writeUint64(p.Version)
+	d.writeString(p.Consensus.Pair)
+	d.writeString(p.Consensus.Mode)
+	d.writeString(p.Consensus.Aggregate)
+	d.writeUint64(uint64(len(p.Accounts.Schemes)))
+	for _, id := range p.Accounts.Schemes {
+		d.writeUint64(uint64(id))
+	}
+	d.writeString(p.Accounts.Mode)
+	d.writeInt(p.MinCategory)
+	d.writeOptionalUint64(p.Activation.Registration)
+	d.writeOptionalUint64(p.Activation.Hybrid)
+	d.writeOptionalUint64(p.Activation.PQOnly)
+}
+
+func (d *chainConfigDigest) writePQProfile(p *params.PQProfileLab) {
+	if !d.writeNilMarker(p == nil) {
+		return
+	}
+	d.writeString(p.Pair)
+}
+
+func (d *chainConfigDigest) writeOptionalUint64(v *uint64) {
+	if !d.writeNilMarker(v == nil) {
+		return
+	}
+	d.writeUint64(*v)
+}
+
+func (d *chainConfigDigest) writeString(s string) {
+	d.writeUint64(uint64(len(s)))
+	d.buf = append(d.buf, s...)
 }
 
 // writeClique appends the Clique subsection to the digest buffer.
