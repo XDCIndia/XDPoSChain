@@ -42,7 +42,14 @@ func TestXOneLabForkOrderScopedToLabChains(t *testing.T) {
 			t.Errorf("chain %d: %v", id, err)
 		}
 	}
-	for _, id := range []int64{50, 51, 551, 2040, 5050, 5060, 5151} {
+	// the Falcon-1024 lab chain shares the exemption, and is not an IsXOneLabChainID chain
+	if err := xoneLabConfig(t, 5061).CheckConfigForkOrder(); err != nil {
+		t.Errorf("chain 5061: %v", err)
+	}
+	if IsXOneLabChainID(big.NewInt(5061)) || !IsXOneFalcon1024LabChainID(big.NewInt(5061)) || IsXOneFalcon1024LabChainID(big.NewInt(5060)) || IsXOneFalcon1024LabChainID(nil) {
+		t.Error("5061 is the Falcon-1024 lab chain only")
+	}
+	for _, id := range []int64{50, 51, 551, 2040, 5050, 5060, 5062, 5151} {
 		err := xoneLabConfig(t, id).CheckConfigForkOrder()
 		if !errors.Is(err, ErrWrongForkSwitchOrder) {
 			t.Errorf("chain %d: want ErrWrongForkSwitchOrder, got %v", id, err)
