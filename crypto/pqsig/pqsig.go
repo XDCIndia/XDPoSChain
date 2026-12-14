@@ -61,3 +61,12 @@ func verifyMLDSA65(pk, sig, msg, ctx []byte) bool {
 	}
 	return mldsa65.Verify(&key, msg, ctx, sig)
 }
+
+// VerifyMLDSA65Context reports whether sig is a pure ML-DSA-65 signature of
+// msg with context ctx (at most 255 bytes) by the encoded key pk.
+func VerifyMLDSA65Context(pk, msg, ctx, sig []byte) bool {
+	if len(ctx) > 255 {
+		return false
+	}
+	return verifyMLDSA65(pk, sig, msg, ctx)
+}
