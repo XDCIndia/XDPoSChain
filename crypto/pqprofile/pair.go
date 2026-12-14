@@ -16,6 +16,7 @@ const (
 	PairLeanXMSS
 	PairMLDSA65
 	PairFalcon512
+	PairFalcon1024
 )
 
 // ParsePair maps the genesis names of xOneRS (xone-chainspec PqPair).
@@ -27,6 +28,8 @@ func ParsePair(s string) (Pair, error) {
 		return PairMLDSA65, nil
 	case "ecdsa+falcon512":
 		return PairFalcon512, nil
+	case "ecdsa+falcon1024":
+		return PairFalcon1024, nil
 	}
 	return PairNone, fmt.Errorf("unknown profile pair %q", s)
 }
@@ -39,6 +42,8 @@ func (p Pair) String() string {
 		return "ecdsa+mldsa65"
 	case PairFalcon512:
 		return "ecdsa+falcon512"
+	case PairFalcon1024:
+		return "ecdsa+falcon1024"
 	}
 	return "none"
 }
@@ -52,6 +57,8 @@ func (p Pair) Sizes() (int, int) {
 		return pqsig.MLDSA65PublicKeySize, pqsig.MLDSA65SignatureSize
 	case PairFalcon512:
 		return 897, 666
+	case PairFalcon1024:
+		return fndsa1024KeyLen, fndsa1024SigLen
 	}
 	return 0, 0
 }
@@ -83,6 +90,8 @@ func (p Pair) verifyRaw(pk []byte, m *Msg36, ctx, sig []byte) (leaf uint32, carr
 		return 0, false, pqsig.VerifyMLDSA65Context(pk, m[:], ctx, sig)
 	case PairFalcon512:
 		return 0, false, VerifyFalcon512(pk, m[:], ctx, sig)
+	case PairFalcon1024:
+		return 0, false, VerifyFalcon1024(pk, m[:], ctx, sig)
 	}
 	return 0, false, false
 }

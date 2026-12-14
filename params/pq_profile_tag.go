@@ -21,7 +21,7 @@ var ErrPQProfileTagUnknown = errors.New("xonePqProfileLab: no xprof tag for this
 // (u32), fromEpoch (u64), originRound (u64, all ones when absent) and hash.
 // xOneRS advertises it as the version of the RLPx "xprof" capability and
 // refuses a peer whose tag differs. A field xOneRS has no byte for (for
-// example a falcon1024 pair, which xOneRS does not define yet) is an error.
+// example a pair it does not define) is an error.
 func (p *PQProfileLab) Tag() (uint32, error) {
 	if p == nil {
 		return 0, ErrPQProfileTagUnknown
@@ -39,6 +39,8 @@ func (p *PQProfileLab) Tag() (uint32, error) {
 		b = append(b, 1)
 	case "ecdsa+falcon512":
 		b = append(b, 2)
+	case "ecdsa+falcon1024":
+		b = append(b, 3)
 	default:
 		return unknown("pair", p.Pair)
 	}

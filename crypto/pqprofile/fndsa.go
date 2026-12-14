@@ -2,10 +2,15 @@
 
 package pqprofile
 
-import "golang.org/x/crypto/sha3"
+import (
+	"math/bits"
 
-// Verify side of fn-dsa 0.4.0 (Thomas Pornin, MIT or Unlicense), degree 512
-// only: the exact crate xOneRS pins for the Falcon-512 profile pair. It is not
+	"golang.org/x/crypto/sha3"
+)
+
+// Verify side of fn-dsa 0.4.0 (Thomas Pornin, MIT or Unlicense), degrees 512
+// and 1024: the exact crate xOneRS pins for the Falcon-512 and Falcon-1024
+// profile pairs. It is not
 // the round-3 Falcon verifier of crypto/pqsig. fn-dsa encodes the public key as
 // h in NTT form (14-bit little-endian packing), decodes the compressed
 // signature LSB first, reads HashToPoint words little-endian and hashes the key
@@ -21,7 +26,26 @@ const (
 	fndsaKeyLen = 1 + 7*(fndsaN/4)
 	fndsaSigLen = 666
 	fndsaHeader = 0x30 + fndsaLogN // the library's signature header
+
+	// Degree 1024 (the ecdsa+falcon1024 pair, scheme row 0x000a).
+	fndsa1024LogN   = 10
+	fndsa1024N      = 1 << fndsa1024LogN
+	fndsa1024SQBeta = 70265242 // SQBETA[10]
+	fndsa1024KeyLen = 1 + 7*(fndsa1024N/4)
+	fndsa1024SigLen = 1280
 )
+
+// fndsaParams is (key bytes, signature bytes, squared-norm bound) of fn-dsa at
+// degree 2^logn for the two degrees the profile uses; ok false for any other.
+func fndsaParams(logn uint) (keyLen, sigLen int, sqBeta uint32, ok bool) {
+	switch logn {
+	case fndsaLogN:
+		return fndsaKeyLen, fndsaSigLen, fndsaSQBeta, true
+	case fndsa1024LogN:
+		return fndsa1024KeyLen, fndsa1024SigLen, fndsa1024SQBeta, true
+	}
+	return 0, 0, 0, false
+}
 
 // fndsaModqDecode is codec::modq_decode: 4 coefficients of 14 bits per 7 bytes,
 // little-endian, each below q.
@@ -158,8 +182,9 @@ func mqIntToExt(a []uint32) {
 }
 
 func mqIntToNTT(a []uint32) {
-	t := fndsaN
-	for lm := 0; lm < fndsaLogN; lm++ {
+	t := len(a)
+	logn := bits.TrailingZeros(uint(len(a)))
+	for lm := 0; lm < logn; lm++ {
 		m := 1 << lm
 		ht := t >> 1
 		j0 := 0
@@ -181,8 +206,9 @@ func mqIntToNTT(a []uint32) {
 
 func mqNTTToInt(a []uint32) {
 	t := 1
-	for lm := 0; lm < fndsaLogN; lm++ {
-		hm := 1 << (fndsaLogN - 1 - lm)
+	logn := bits.TrailingZeros(uint(len(a)))
+	for lm := 0; lm < logn; lm++ {
+		hm := 1 << (logn - 1 - lm)
 		dt := t << 1
 		j0 := 0
 		for i := 0; i < hm; i++ {
@@ -218,16 +244,25 @@ func mqSqnormBinf(a []uint32) uint32 {
 
 // fndsaVerifyMu is verify_inner of fn-dsa-vrfy 0.4.0 for degree 512: sig with
 // the library header 0x39 over the 64-byte mu. The encoded key is h in NTT form.
-func fndsaVerifyMu(pk, sig, mu []byte) bool {
-	if len(pk) != fndsaKeyLen || pk[0] != fndsaLogN || len(sig) != fndsaSigLen || sig[0] != fndsaHeader || len(mu) != 64 {
+func fndsaVerifyMu(pk, sig, mu []byte) bool { return fndsaVerifyMuLogN(fndsaLogN, pk, sig, mu) }
+
+// fndsaVerifyMuLogN is verify_inner of fn-dsa-vrfy 0.4.0 at degree 2^logn
+// (9 or 10): sig with the library header 0x30|logn over the 64-byte mu, the
+// key header logn. Every step is the degree-generic one of the crate; the GM
+// and iGM tables are the crate's 1024-entry tables, of which degree 512 reads
+// the first half.
+func fndsaVerifyMuLogN(logn uint, pk, sig, mu []byte) bool {
+	keyLen, sigLen, sqBeta, ok := fndsaParams(logn)
+	if !ok || len(pk) != keyLen || pk[0] != byte(logn) || len(sig) != sigLen || sig[0] != byte(0x30+logn) || len(mu) != 64 {
 		return false
 	}
-	h := make([]uint32, fndsaN)
+	n := 1 << logn
+	h := make([]uint32, n)
 	if !fndsaModqDecode(pk[1:], h) {
 		return false
 	}
 	mqExtToInt(h)
-	s2 := make([]int32, fndsaN)
+	s2 := make([]int32, n)
 	if !fndsaCompDecode(sig[41:], s2) {
 		return false
 	}
@@ -235,10 +270,10 @@ func fndsaVerifyMu(pk, sig, mu []byte) bool {
 	for _, x := range s2 {
 		norm2 += uint32(x * x)
 	}
-	t1 := make([]uint32, fndsaN)
+	t1 := make([]uint32, n)
 	fndsaHashToPoint(sig[1:41], mu, t1)
 	mqExtToInt(t1)
-	t2 := make([]uint32, fndsaN)
+	t2 := make([]uint32, n)
 	for i, v := range s2 {
 		x := uint32(v)
 		t2[i] = (x + ((x >> 16) & fndsaQ)) & 0xFFFF // mqpoly_signed_to_ext
@@ -254,7 +289,7 @@ func fndsaVerifyMu(pk, sig, mu []byte) bool {
 	}
 	mqIntToExt(t1)
 	norm1 := mqSqnormBinf(t1)
-	return norm1 < -norm2 && norm1+norm2 <= fndsaSQBeta
+	return norm1 < -norm2 && norm1+norm2 <= sqBeta
 }
 
 // falconMu is fn-dsa compute_mu for HASH_ID_RAW:
@@ -285,4 +320,19 @@ func VerifyFalcon512(pk, m, ctx, sig []byte) bool {
 	s := append([]byte(nil), sig...)
 	s[0] = fndsaHeader
 	return fndsaVerifyMu(pk, s, falconMu(pk, ctx, m))
+}
+
+// VerifyFalcon1024 is pair.rs falcon1024_verify: a 1,280-byte signature with
+// the profile header 0x2a over m with context ctx under a 1,793-byte key
+// (header 0x0a). The header is swapped to the library's 0x3a before the check.
+func VerifyFalcon1024(pk, m, ctx, sig []byte) bool {
+	if len(sig) != fndsa1024SigLen || sig[0] != 0x2a || len(ctx) > 255 {
+		return false
+	}
+	if len(pk) != fndsa1024KeyLen || pk[0] != fndsa1024LogN {
+		return false
+	}
+	s := append([]byte(nil), sig...)
+	s[0] = 0x30 + fndsa1024LogN
+	return fndsaVerifyMuLogN(fndsa1024LogN, pk, s, falconMu(pk, ctx, m))
 }

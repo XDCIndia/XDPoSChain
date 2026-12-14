@@ -50,8 +50,8 @@ func TestProfileProtocolOnlyOnProfileChains(t *testing.T) {
 	if p.Name != "xprof" || p.Version != 0xaada9b86 || p.Length != 0 {
 		t.Fatalf("protocol %s/%d length %d", p.Name, p.Version, p.Length)
 	}
-	// An unknown pair (falcon1024 has no xOneRS tag byte yet) advertises nothing.
-	cfg.XonePQProfileLab.Pair = "ecdsa+falcon1024"
+	// An unknown pair (no xOneRS tag byte) advertises nothing.
+	cfg.XonePQProfileLab.Pair = "ecdsa+falcon2048"
 	if _, ok := profileTag(cfg); ok {
 		t.Fatal("a row without a tag must not advertise xprof")
 	}

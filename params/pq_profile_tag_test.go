@@ -58,6 +58,8 @@ func TestPQProfileTagMatchesXoneRS(t *testing.T) {
 		{"synthetic leanxmss", syntheticRow("ecdsa+leanxmss"), 0xf0b0861a},
 		{"synthetic mldsa65", syntheticRow("ecdsa+mldsa65"), 0x55d01bbe},
 		{"synthetic falcon512", syntheticRow("ecdsa+falcon512"), 0x40016851},
+		// pair byte 3, as xOneRS PqProfile::tag gives ecdsa+falcon1024
+		{"synthetic falcon1024", syntheticRow("ecdsa+falcon1024"), 0x8069fb8c},
 		{"synthetic mldsa65 next key sets", withNext, 0x253d85b9},
 		{"synthetic carried counter", carried, 0x7fabfc35},
 	} {
@@ -71,10 +73,10 @@ func TestPQProfileTagMatchesXoneRS(t *testing.T) {
 	}
 }
 
-// xOneRS has no tag byte for a falcon1024 pair yet, so no tag is made up.
+// A pair or rule xOneRS has no tag byte for gets no made-up tag.
 func TestPQProfileTagRefusesUnknownFields(t *testing.T) {
 	for _, mut := range []func(*PQProfileLab){
-		func(p *PQProfileLab) { p.Pair = "ecdsa+falcon1024" },
+		func(p *PQProfileLab) { p.Pair = "ecdsa+falcon2048" },
 		func(p *PQProfileLab) { p.TimeoutForm = "" },
 		func(p *PQProfileLab) { p.SwitchCommittee = "" },
 		func(p *PQProfileLab) { p.RosterCheck = "" },

@@ -29,5 +29,17 @@ func IsXOneLabChainID(chainID *big.Int) bool {
 // the rest of the XDC order: it may not precede TIPXDCXCancellationFeeBlock and it
 // may not follow Gas50xBlock (the special-case rule).
 func (c *ChainConfig) xoneLabForkOrderExempt(name string) bool {
-	return name == "TIPTRC21FeeBlock" && IsXOneLabChainID(c.ChainID)
+	return name == "TIPTRC21FeeBlock" && (IsXOneLabChainID(c.ChainID) || IsXOneFalcon1024LabChainID(c.ChainID))
+}
+
+// xoneFalcon1024LabChainID is the Falcon-1024 profile lab chain (ecdsa+falcon1024,
+// genesis from xone network init --upgrades private-latest --switch-block 900,
+// the schedule of 5052 to 5059). It shares only the fork order exemption above:
+// it is not an IsXOneLabChainID chain, so the 5051 to 5059 rules (frame
+// transactions, Bogota pricing) do not apply to it.
+const xoneFalcon1024LabChainID = 5061
+
+// IsXOneFalcon1024LabChainID reports whether chainID is the Falcon-1024 lab chain.
+func IsXOneFalcon1024LabChainID(chainID *big.Int) bool {
+	return chainID != nil && chainID.IsUint64() && chainID.Uint64() == xoneFalcon1024LabChainID
 }
