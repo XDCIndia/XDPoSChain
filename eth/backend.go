@@ -692,6 +692,11 @@ func (e *Ethereum) Protocols() []p2p.Protocol {
 		protos[i] = e.protocolManager.makeProtocol(vsn)
 		protos[i].Attributes = []enr.Entry{e.currentEthEntry()}
 	}
+	// xOne PQ profile chains only: the xprof capability xOneRS requires.
+	if tag, ok := profileTag(e.blockchain.Config()); ok {
+		log.Info("Advertising the xOne PQ profile capability", "cap", profileCapName, "tag", tag)
+		protos = append(protos, makeProfileProtocol(tag))
+	}
 	return protos
 }
 
