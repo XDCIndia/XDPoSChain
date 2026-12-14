@@ -11,11 +11,13 @@ import (
 	"testing"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
+	"github.com/XinFinOrg/XDPoSChain/common/hexutil"
 	"github.com/XinFinOrg/XDPoSChain/core/rawdb"
 	"github.com/XinFinOrg/XDPoSChain/core/state"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/core/vm"
 	"github.com/XinFinOrg/XDPoSChain/params"
+	"github.com/XinFinOrg/XDPoSChain/trie"
 )
 
 // The vectors of core/types/testdata/pq_tx_node_0x50.json (xOneSH/xOneRS
@@ -260,5 +262,159 @@ func TestPQRefusesClassicalFromHybridAccount(t *testing.T) {
 	}
 	if err := PQRefusesClassical(config, big.NewInt(n), after, w.tx("alice-hybrid-n1"), alice); err != nil {
 		t.Fatalf("type 0x50 refused: %v", err)
+	}
+}
+
+// pqLive5058 is the live type 0x50 of xOne PQ devnet 5058, block 7,567: an
+// SLH-DSA-SHA2-128s (id 4) registration that also sends 1 wei to an existing
+// account (core/testdata/pq_live_5058_block7567.json).
+type pqLive5058 struct {
+	ChainID      int64          `json:"chainId"`
+	Block        int64          `json:"block"`
+	BaseFee      *hexutil.Big   `json:"baseFee"`
+	Coinbase     common.Address `json:"coinbase"`
+	Timestamp    hexutil.Uint64 `json:"timestamp"`
+	BlockGasUsed hexutil.Uint64 `json:"blockGasUsed"`
+	Hash         common.Hash    `json:"hash"`
+	ReceiptsRoot common.Hash    `json:"receiptsRoot"`
+	TxsRoot      common.Hash    `json:"transactionsRoot"`
+	Raw          hexutil.Bytes  `json:"raw"`
+	From         common.Address `json:"from"`
+	To           common.Address `json:"to"`
+	Receipt      struct {
+		Status  hexutil.Uint64 `json:"status"`
+		GasUsed hexutil.Uint64 `json:"gasUsed"`
+		Logs    []struct {
+			Address common.Address `json:"address"`
+			Topics  []common.Hash  `json:"topics"`
+			Data    hexutil.Bytes  `json:"data"`
+		} `json:"logs"`
+	} `json:"receipt"`
+	Pre map[common.Address]struct {
+		Balance *hexutil.Big   `json:"balance"`
+		Nonce   hexutil.Uint64 `json:"nonce"`
+	} `json:"pre"`
+	Post map[common.Address]struct {
+		Balance *hexutil.Big   `json:"balance"`
+		Nonce   hexutil.Uint64 `json:"nonce"`
+	} `json:"post"`
+	PQAccount struct {
+		PQAlg       hexutil.Uint64 `json:"pqAlg"`
+		PQPublicKey hexutil.Bytes  `json:"pqPublicKey"`
+	} `json:"pqAccount"`
+}
+
+// TestPQTxLive5058Registration replays the live 5058 registration on its
+// Amsterdam rules: same hash and sender, the SLH-DSA-SHA2-128s half
+// verifies, and gas used, status, transfer log, balances, nonces and the
+// registry entry match what the network reports.
+func TestPQTxLive5058Registration(t *testing.T) {
+	blob, err := os.ReadFile("testdata/pq_live_5058_block7567.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var live pqLive5058
+	if err := json.Unmarshal(blob, &live); err != nil {
+		t.Fatal(err)
+	}
+	var tx types.Transaction
+	if err := tx.UnmarshalBinary(live.Raw); err != nil {
+		t.Fatal(err)
+	}
+	if tx.Hash() != live.Hash {
+		t.Fatalf("hash %s, want %s", tx.Hash(), live.Hash)
+	}
+	config := pqTestConfig(live.ChainID, true)
+	config.PQBlock, config.PQTxBlock = big.NewInt(1801), big.NewInt(1802)
+	// 5058 row (XDCIndia/go-ethereum#2329): accounts [4], minCategory 1.
+	config.XonePQPolicy = &params.PQPolicy{
+		Version:     1,
+		Consensus:   params.PQConsensusPolicy{Pair: "ecdsa+mldsa65", Mode: "hybrid", Aggregate: "none"},
+		Accounts:    params.PQAccountsPolicy{Schemes: []uint16{0x0004}, Mode: "hybrid"},
+		MinCategory: 1,
+	}
+	if config.AccountSchemeAllowed(0x0002) || !config.AccountSchemeAllowed(0x0004) {
+		t.Fatal("5058 policy does not allow exactly id 4")
+	}
+	number := big.NewInt(live.Block)
+
+	statedb, err := state.New(types.EmptyRootHash, state.NewDatabase(rawdb.NewMemoryDatabase()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for a, acc := range live.Pre {
+		statedb.SetBalance(a, (*big.Int)(acc.Balance), 0)
+		statedb.SetNonce(a, uint64(acc.Nonce), 0)
+	}
+	statedb.Finalise(true)
+	header := &types.Header{Number: number, Difficulty: new(big.Int), GasLimit: 60_000_000, BaseFee: (*big.Int)(live.BaseFee), Time: uint64(live.Timestamp), Coinbase: live.Coinbase}
+	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &live.Coinbase), statedb, nil, config, vm.Config{})
+	msg, err := TransactionToMessage(&tx, types.MakeSigner(config, number), nil, number, header.BaseFee, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.From != live.From {
+		t.Fatalf("sender %s, want %s", msg.From, live.From)
+	}
+	statedb.SetTxContext(tx.Hash(), 0)
+	res, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit), common.Address{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	statedb.Finalise(true)
+	if res.Failed() != (live.Receipt.Status == 0) {
+		t.Fatalf("failed %v, live status %d", res.Failed(), live.Receipt.Status)
+	}
+	if res.UsedGas != uint64(live.Receipt.GasUsed) {
+		t.Fatalf("gas used %d, live %d", res.UsedGas, live.Receipt.GasUsed)
+	}
+	// The block holds only this transaction: block gas is max(exec, state).
+	var dims GasDimensions
+	dims.Add(res.MaxUsedGas, res.StateGas)
+	if got := dims.BlockGasUsed(res.UsedGas); got != uint64(live.BlockGasUsed) {
+		t.Fatalf("block gas used %d (state %d), live %d", got, res.StateGas, live.BlockGasUsed)
+	}
+	logs := statedb.GetLogs(tx.Hash(), number.Uint64(), common.Hash{})
+	if len(logs) != len(live.Receipt.Logs) {
+		t.Fatalf("%d logs, live %d", len(logs), len(live.Receipt.Logs))
+	}
+	for i, l := range live.Receipt.Logs {
+		if logs[i].Address != l.Address || len(logs[i].Topics) != len(l.Topics) || string(logs[i].Data) != string(l.Data) {
+			t.Fatalf("log %d differs", i)
+		}
+		for j := range l.Topics {
+			if logs[i].Topics[j] != l.Topics[j] {
+				t.Fatalf("log %d topic %d differs", i, j)
+			}
+		}
+	}
+	for a, acc := range live.Post {
+		if a == live.From {
+			// the fee goes to the coinbase on XDC rules; the sender pays it
+			if got := statedb.GetBalance(a); got.Cmp((*big.Int)(acc.Balance)) != 0 {
+				t.Fatalf("sender balance %s, live %s", got, (*big.Int)(acc.Balance))
+			}
+		}
+		if a == live.To {
+			if got := statedb.GetBalance(a); got.Cmp((*big.Int)(acc.Balance)) != 0 {
+				t.Fatalf("recipient balance %s, live %s", got, (*big.Int)(acc.Balance))
+			}
+		}
+		if got := statedb.GetNonce(a); got != uint64(acc.Nonce) {
+			t.Fatalf("nonce of %s is %d, live %d", a, got, acc.Nonce)
+		}
+	}
+	// The block's only transaction and receipt give its two roots.
+	receipt := &types.Receipt{Type: tx.Type(), Status: types.ReceiptStatusSuccessful, CumulativeGasUsed: res.UsedGas, Logs: logs}
+	receipt.Bloom = types.CreateBloom(types.Receipts{receipt})
+	if got := types.DeriveSha(types.Receipts{receipt}, trie.NewStackTrie(nil)); got != live.ReceiptsRoot {
+		t.Fatalf("receipts root %s, live %s", got, live.ReceiptsRoot)
+	}
+	if got := types.DeriveSha(types.Transactions{&tx}, trie.NewStackTrie(nil)); got != live.TxsRoot {
+		t.Fatalf("transactions root %s, live %s", got, live.TxsRoot)
+	}
+	e := ReadPQEntry(live.From, func(h common.Hash) common.Hash { return statedb.GetState(PQRegistryAddress, h) })
+	if e == nil || uint64(e.PQAlg) != uint64(live.PQAccount.PQAlg) || string(e.Key) != string(live.PQAccount.PQPublicKey) {
+		t.Fatalf("registry entry %+v, live alg %d key %x", e, live.PQAccount.PQAlg, []byte(live.PQAccount.PQPublicKey))
 	}
 }
