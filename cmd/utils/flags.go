@@ -1823,8 +1823,8 @@ func RegisterEthService(stack *node.Node, cfg *ethconfig.Config, XDCXServ *XDCx.
 }
 
 // RegisterEthStatsService configures the Ethereum Stats daemon and adds it to the node.
-func RegisterEthStatsService(stack *node.Node, backend ethapi.Backend, url string) {
-	if err := ethstats.New(stack, backend, backend.Engine(), url); err != nil {
+func RegisterEthStatsService(stack *node.Node, backend ethapi.Backend, url string, cfg ethstats.Config) {
+	if err := ethstats.NewWithConfig(stack, backend, backend.Engine(), url, cfg); err != nil {
 		Fatalf("Failed to register the Ethereum Stats service: %v", err)
 	}
 }
