@@ -262,4 +262,3 @@ func TestPQRefusesClassicalFromHybridAccount(t *testing.T) {
 		t.Fatalf("type 0x50 refused: %v", err)
 	}
 }
-
