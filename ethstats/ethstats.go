@@ -104,6 +104,8 @@ type Service struct {
 	pass     string // Password to authorize access to the monitoring page
 	host     string // Remote address of the monitoring service
 
+	cfg Config // Optional node settings reported in the hello (SkyNet fields)
+
 	pongCh chan struct{} // Pong notifications are fed into this channel
 	histCh chan []uint64 // History request block numbers are fed into this channel
 
@@ -185,8 +187,23 @@ func parseEthstatsURL(url string) (parts []string, err error) {
 	return []string{nodename, pass, host}, nil
 }
 
+// Config holds the optional node settings that the ethstats hello reports in
+// the fields XDC SkyNet reads next to the client version: syncMode ("full" or
+// "fast"), gcMode ("full" or "archive") and stateScheme ("hash"). Empty values
+// are left out of the hello, as older clients do.
+type Config struct {
+	SyncMode    string
+	GCMode      string
+	StateScheme string
+}
+
 // New returns a monitoring service ready for stats reporting.
 func New(node *node.Node, backend backend, engine consensus.Engine, url string) error {
+	return NewWithConfig(node, backend, engine, url, Config{})
+}
+
+// NewWithConfig returns a monitoring service that also reports cfg in its hello.
+func NewWithConfig(node *node.Node, backend backend, engine consensus.Engine, url string, cfg Config) error {
 	parts, err := parseEthstatsURL(url)
 	if err != nil {
 		return err
@@ -199,6 +216,7 @@ func New(node *node.Node, backend backend, engine consensus.Engine, url string) 
 		coinbase: "", // will be set below
 		pass:     parts[1],
 		host:     parts[2],
+		cfg:      cfg,
 		pongCh:   make(chan struct{}),
 		histCh:   make(chan []uint64, 1),
 	}
@@ -478,6 +496,11 @@ type nodeInfo struct {
 	OsVer    string `json:"os_v"`
 	Client   string `json:"client"`
 	History  bool   `json:"canUpdateHistory"`
+
+	// XDC SkyNet fields, as GP5 reports them; omitted when unknown.
+	SyncMode    string `json:"syncMode,omitempty"`
+	GCMode      string `json:"gcMode,omitempty"`
+	StateScheme string `json:"stateScheme,omitempty"`
 }
 
 // authMsg is the authentication infos needed to login to a monitoring server.
@@ -485,6 +508,30 @@ type authMsg struct {
 	ID     string   `json:"id"`
 	Info   nodeInfo `json:"info"`
 	Secret string   `json:"secret"`
+}
+
+// helloMsg assembles the ethstats hello payload.
+func (s *Service) helloMsg(nodeName string, port int, network, protocol string) *authMsg {
+	return &authMsg{
+		ID: s.node,
+		Info: nodeInfo{
+			Name:        s.node,
+			Node:        nodeName,
+			Coinbase:    s.coinbase,
+			Port:        port,
+			Network:     network,
+			Protocol:    protocol,
+			API:         "No",
+			Os:          runtime.GOOS,
+			OsVer:       runtime.GOARCH,
+			Client:      "0.1.1",
+			History:     true,
+			SyncMode:    s.cfg.SyncMode,
+			GCMode:      s.cfg.GCMode,
+			StateScheme: s.cfg.StateScheme,
+		},
+		Secret: s.pass,
+	}
 }
 
 // login tries to authorize the client at the remote server.
@@ -499,23 +546,7 @@ func (s *Service) login(conn *connWrapper) error {
 	} else {
 		return errors.New("no eth protocol available")
 	}
-	auth := &authMsg{
-		ID: s.node,
-		Info: nodeInfo{
-			Name:     s.node,
-			Node:     infos.Name,
-			Coinbase: s.coinbase,
-			Port:     infos.Ports.Listener,
-			Network:  network,
-			Protocol: protocol,
-			API:      "No",
-			Os:       runtime.GOOS,
-			OsVer:    runtime.GOARCH,
-			Client:   "0.1.1",
-			History:  true,
-		},
-		Secret: s.pass,
-	}
+	auth := s.helloMsg(infos.Name, infos.Ports.Listener, network, protocol)
 	login := map[string][]interface{}{
 		"emit": {"hello", auth},
 	}
