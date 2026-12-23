@@ -180,7 +180,7 @@ func (pm *ProtocolManager) handleV06Msg(p *peer, msg p2p.Msg) (handled bool, err
 	case msg.Code >= pqsidecar.NewEpochProof && msg.Code <= pqsidecar.EpochProofMsg:
 		return true, pm.handleEpochProof(p, msg)
 	case p.version == xdc111 && msg.Code >= pqsidecar.VoteAnnounceMsg && msg.Code <= pqsidecar.VoteBodyMsg:
-		// ponytail: announce-and-fetch vote gossip is not followed; votes still flood on 0xe0.
+		// Announce-and-fetch vote gossip is not followed; votes still flood on 0xe0.
 		return true, nil
 	case p.version == xdc111 && msg.Code == pqsidecar.GetSidecarMsg:
 		return true, pm.serveSidecar(p, msg)

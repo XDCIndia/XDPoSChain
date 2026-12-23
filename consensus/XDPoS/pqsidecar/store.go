@@ -422,7 +422,7 @@ func (s *Store) drop(k key, e *entry) {
 // EvictOldestSettled drops the oldest settled sidecars other than keep until one more entry
 // of need bytes fits, so a backlog cannot wedge import at the tip. It returns the number
 // dropped.
-// ponytail: linear scan over at most MaxEntries keys per eviction; an ordered index if
+// The scan is linear over at most MaxEntries keys per eviction; an ordered index if
 // profiles show it.
 func (s *Store) EvictOldestSettled(keep common.Hash, need int) int {
 	s.mu.Lock()
