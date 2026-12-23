@@ -165,3 +165,67 @@ func TestAmsterdamSignTxReceiptCumulativeGasIsAdjusted(t *testing.T) {
 		t.Fatalf("sign tx receipt CumulativeGasUsed = %d, want 2D-adjusted block gas %d (EVM total was %d)", signCumGas, blockGasUsed, evmCumGas)
 	}
 }
+
+// TestAmsterdamBlockGasCalldataFloor checks that the execution dimension of a
+// calldata-heavy transaction that also writes new state is at least its
+// EIP-7976 calldata floor: block gas is max(max(peak - state, floor), state).
+// Without the floor the header carries the state part, as the 5444-byte
+// PQRegistry registration at block 548 of chain 5150 (header 363416, the
+// floor, against a local 293760, its state gas).
+func TestAmsterdamBlockGasCalldataFloor(t *testing.T) {
+	t.Parallel()
+
+	config := params.TestChainConfig.Clone()
+	setXinFinForksToFuture(config, big.NewInt(0))
+	config.PragueBlock = big.NewInt(0)
+	config.OsakaBlock = big.NewInt(0)
+	config.AmsterdamBlock = big.NewInt(0)
+
+	key, _ := crypto.HexToECDSA("b71c71a67e1177ad4e901695e1b4b9ee17ae16c6668d313eac2f96dbcda3f291")
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	gspec := &Genesis{
+		Config:   config,
+		GasLimit: 60_000_000,
+		Alloc:    types.GenesisAlloc{sender: {Balance: new(big.Int).Mul(big.NewInt(1e18), big.NewInt(1e6))}},
+	}
+	blockchain, err := NewBlockChain(rawdb.NewMemoryDatabase(), nil, gspec, noopConsensusEngine{}, vm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blockchain.Stop()
+
+	// init code: three new storage slots (SSTORE 1 at 0, 1 and 2), STOP, then
+	// 5000 bytes never executed.
+	head := []byte{0x60, 0x01, 0x60, 0x00, 0x55, 0x60, 0x01, 0x60, 0x01, 0x55, 0x60, 0x01, 0x60, 0x02, 0x55, 0x00}
+	code := append(head, make([]byte, 5000)...)
+	for i := len(head); i < len(code); i++ {
+		code[i] = 0xff
+	}
+	tx, err := types.SignTx(types.NewContractCreation(0, new(big.Int), 2_000_000, big.NewInt(1e11), code), types.LatestSigner(config), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor, err := FloorDataGasAmsterdam(code, nil, sender, nil, new(big.Int), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := GenerateBadBlock(t, gspec.ToBlock(), noopConsensusEngine{}, types.Transactions{tx}, config)
+	processor := NewStateProcessor(config, blockchain, noopConsensusEngine{})
+
+	state1, _ := blockchain.State()
+	receipts, _, full, err := processor.Process(block, state1, nil, vm.Config{}, map[common.Address]*big.Int{})
+	if err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	state2, _ := blockchain.State()
+	_, _, noVal, err := processor.ProcessBlockNoValidator(&CalculatedBlock{block: block}, state2, nil, vm.Config{}, map[common.Address]*big.Int{})
+	if err != nil {
+		t.Fatalf("ProcessBlockNoValidator: %v", err)
+	}
+	if receipts[0].GasUsed <= floor {
+		t.Fatalf("receipt gas %d not above the floor %d: the transaction carries no state gas, the test proves nothing", receipts[0].GasUsed, floor)
+	}
+	if full != floor || noVal != floor {
+		t.Fatalf("block gas used %d (Process) and %d (ProcessBlockNoValidator), want the calldata floor %d", full, noVal, floor)
+	}
+}
