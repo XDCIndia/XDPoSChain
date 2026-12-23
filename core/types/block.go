@@ -233,9 +233,14 @@ func SanityCheckHeaders(headers []*Header) error {
 }
 
 // EmptyBody returns true if there is no additional 'body' to complete the header
-// that is: no transactions and no uncles.
+// that is: no transactions, no uncles and no WP v0.6 body epoch proof (a nonzero
+// epochProofHash in slot 9 commits to a proof that only the body carries).
 func (h *Header) EmptyBody() bool {
-	return h.TxHash == EmptyRootHash && h.UncleHash == EmptyUncleHash
+	if h.TxHash != EmptyRootHash || h.UncleHash != EmptyUncleHash {
+		return false
+	}
+	hash, err := h.EpochProofHash()
+	return err == nil && (hash == nil || *hash == (common.Hash{}))
 }
 
 // EmptyReceipts returns true if there are no receipts for this header/block.
