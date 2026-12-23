@@ -17,7 +17,7 @@ import (
 // The digest is computed in-process for each comparison and is never persisted
 // or exchanged, so the version byte has no cross-version path to fall back from:
 // a mixed version pair can only arise when a test injects its own encoder.
-const chainConfigDigestVersion byte = 5
+const chainConfigDigestVersion byte = 6
 
 func defaultHashChainConfigSemanticVersioned(cfg *params.ChainConfig) (byte, [32]byte) {
 	return chainConfigDigestVersion, hashChainConfigSemantic(cfg)
@@ -138,6 +138,11 @@ func (d *chainConfigDigest) writeChainConfig(cfg *params.ChainConfig) {
 	d.writePQProfile(cfg.XonePQProfileLab)
 	d.writeOptionalUint64(cfg.BogotaTime)
 	d.writeString(cfg.XDCFrameFeeRule)
+	if p := cfg.PQV05EquivocationPolicy; d.writeNilMarker(p == nil) {
+		d.writeBigInt(p.ActivationBlock)
+		d.writeString(p.Penalty)
+		d.writeBool(p.RetireKeyOrDefault())
+	}
 }
 
 func (d *chainConfigDigest) writePQPolicy(p *params.PQPolicy) {

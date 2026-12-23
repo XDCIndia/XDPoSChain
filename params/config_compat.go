@@ -105,6 +105,9 @@ compatLoop:
 	if err := checkXDPoSCompatible(c.XDPoS, newcfg.XDPoS, head, xdposRound); err != nil {
 		return err
 	}
+	if err := checkPQV05EquivocationCompatible(c.PQV05EquivocationPolicy, newcfg.PQV05EquivocationPolicy, head); err != nil {
+		return err
+	}
 	return nil
 }
 

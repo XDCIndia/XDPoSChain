@@ -147,15 +147,17 @@ func ApplyEIP7997HardFork(config *params.ChainConfig, statedb vm.StateDB, blockN
 }
 
 // ApplyBlockLevelHooks applies the block level state changes block processing
-// performs before the first transaction: the two statedb mutations, then the
-// parent hash history write. The caller owns the EVM; the DAO fork stays out,
-// as upstream core.PreExecution leaves it out (ethereum/go-ethereum#34812).
+// performs before the first transaction: the two statedb mutations, the parent
+// hash history write, then the post-quantum registry upgrade. The caller owns
+// the EVM; the DAO fork stays out, as upstream core.PreExecution leaves it out
+// (ethereum/go-ethereum#34812).
 func ApplyBlockLevelHooks(parentHash common.Hash, evm *vm.EVM) {
 	config, blockNumber := evm.ChainConfig(), evm.Context.BlockNumber
 	ApplyTIPSigningHardFork(config, evm.StateDB, blockNumber)
 	ApplyMulticall3HardFork(config, evm.StateDB, blockNumber)
 	ApplyEIP7997HardFork(config, evm.StateDB, blockNumber)
 	ProcessParentBlockHash(parentHash, evm)
+	ApplyPQRegistryUpgrade(evm)
 }
 
 // Process processes the state changes according to the Ethereum rules by running
@@ -303,6 +305,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, tra
 			dims.Add(peakGas, txStateGas)
 		}
 	}
+	PQV05GapCommit(p.config, blockNumber, tracingStateDB)
 	tracingStateDB.UpdateTRC21Fee(balanceUpdated, totalFeeUsed)
 
 	// Finalize the block, applying any consensus engine specific extras (e.g. block rewards)
@@ -485,6 +488,7 @@ func (p *StateProcessor) ProcessBlockNoValidator(cBlock *CalculatedBlock, stated
 			totalFeeUsed = totalFeeUsed.Add(totalFeeUsed, fee)
 		}
 	}
+	PQV05GapCommit(p.config, blockNumber, tracingStateDB)
 	tracingStateDB.UpdateTRC21Fee(balanceUpdated, totalFeeUsed)
 
 	// Finalize the block, applying any consensus engine specific extras (e.g. block rewards)

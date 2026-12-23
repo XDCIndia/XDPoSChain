@@ -150,6 +150,19 @@ func TestCloneChainConfigDeepCopiesMigratedForkBlocks(t *testing.T) {
 		TIPUpgradePenaltyBlock:      big.NewInt(200),
 		TIPEpochHalvingBlock:        big.NewInt(210),
 		TIPProportionalRewardBlock:  big.NewInt(220),
+		PQV05Stage1Block:            big.NewInt(230),
+		PQV05Stage2Block:            big.NewInt(231),
+		PQV05Stage3Block:            big.NewInt(232),
+		PQV05Stage4Block:            big.NewInt(233),
+		PQVerifyBlock:               big.NewInt(234),
+		PQVerifyExtendedBlock:       big.NewInt(235),
+		PQRegistryUpgradeBlock:      big.NewInt(236),
+		PQRegistryV2UpgradeBlock:    big.NewInt(237),
+		RestrictedEcrecoverBlock:    big.NewInt(238),
+		PQMeasuredGasBlock:          big.NewInt(239),
+		PQExtendedMeasuredGasBlock:  big.NewInt(240),
+		PQV06SidecarBlock:           big.NewInt(241),
+		PQEcdsaFreezeBlock:          big.NewInt(242),
 	}
 	clone := original.Clone()
 	if clone == nil {

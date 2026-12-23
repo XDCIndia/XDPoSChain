@@ -232,7 +232,7 @@ func (c *ChainConfig) hasPQRow() bool {
 	}
 	return c.PQBlock != nil || c.PQConsensusBlock != nil || c.PQTxBlock != nil ||
 		c.PQFixedVerifyBlock != nil || c.PQBackupSwitchBlock != nil || c.PQStrictBlock != nil ||
-		c.XonePQPolicy != nil || c.XonePQProfileLab != nil
+		c.XonePQPolicy != nil || c.XonePQProfileLab != nil || c.hasPQV05Row()
 }
 
 func (c *ChainConfig) validatePQRows() error {
@@ -285,7 +285,9 @@ func (c *ChainConfig) validatePQRows() error {
 		if c.PQFixedVerifyBlock.Sign() == 0 {
 			return fmt.Errorf("invalid chain config: pqFixedVerifyBlock must not be 0")
 		}
-		if c.PQTxBlock == nil || c.PQFixedVerifyBlock.Cmp(c.PQTxBlock) < 0 {
+		// A WP v0.5 chain needs no pqTxBlock (absent is never), but the row is
+		// not before a scheduled one.
+		if (c.PQTxBlock == nil && !c.IsPQV05Chain()) || (c.PQTxBlock != nil && c.PQFixedVerifyBlock.Cmp(c.PQTxBlock) < 0) {
 			return fmt.Errorf("invalid chain config: %w: pqFixedVerifyBlock %v requires pqTxBlock %v at or before it", ErrWrongForkSwitchOrder, c.PQFixedVerifyBlock, c.PQTxBlock)
 		}
 	}
@@ -296,6 +298,9 @@ func (c *ChainConfig) validatePQRows() error {
 		if c.PQConsensusBlock != nil && c.PQBackupSwitchBlock.Cmp(c.PQConsensusBlock) < 0 {
 			return fmt.Errorf("invalid chain config: %w: pqBackupSwitchBlock %v is before pqConsensusBlock %v", ErrWrongForkSwitchOrder, c.PQBackupSwitchBlock, c.PQConsensusBlock)
 		}
+	}
+	if err := c.validatePQV05Rows(); err != nil {
+		return err
 	}
 	if c.XonePQPolicy != nil {
 		if err := c.XonePQPolicy.validate(); err != nil {

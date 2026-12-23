@@ -116,7 +116,10 @@ type FrameTx struct {
 }
 
 // FrameTxLabChain reports whether frame transactions may exist on chainID.
-func FrameTxLabChain(chainID *big.Int) bool { return params.IsXOneLabChainID(chainID) }
+// Besides the lab devnets that is the WP v0.6 post-quantum chain 5150.
+func FrameTxLabChain(chainID *big.Int) bool {
+	return params.IsXOneLabChainID(chainID) || params.IsXOnePQV06ChainID(chainID)
+}
 
 // Target is a frame's resolved target.
 func (tx *FrameTx) Target(f *Frame) common.Address {

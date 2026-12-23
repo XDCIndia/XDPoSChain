@@ -250,7 +250,9 @@ func (c *ChainConfig) IsPQTx(num *big.Int) bool {
 
 // IsPQFixedVerify returns whether the fixed-layout verifiers are active.
 func (c *ChainConfig) IsPQFixedVerify(num *big.Int) bool {
-	return isForked(c.PQFixedVerifyBlock, num) && c.IsPQTx(num) && c.IsPQBlock(num)
+	// On a WP v0.5 chain the row needs no pqTxBlock (xOneGo chainspec Rules:
+	// PQFixedVerify = pq && on(PQFixedVerify)).
+	return isForked(c.PQFixedVerifyBlock, num) && (c.IsPQTx(num) || c.IsPQV05Chain()) && c.IsPQBlock(num)
 }
 
 // IsPQBackup returns whether num is at or past the backup switch block.
@@ -313,6 +315,16 @@ type Rules struct {
 	IsPQFixedVerify  bool
 	IsPQBackup       bool
 	IsPQStrict       bool
+
+	// WP v0.5/v0.6 rows.
+	PQStage                 PQMigrationStage
+	IsPQVerify              bool
+	IsPQVerifyExtended      bool
+	IsPQMeasuredGas         bool
+	IsPQExtendedMeasuredGas bool
+	IsRestrictedEcrecover   bool
+	IsPQV06Sidecar          bool
+	IsPQEcdsaFreezeBlock    bool
 }
 
 // Rules returns the fork rules that apply at the given block number.
@@ -356,5 +368,14 @@ func (c *ChainConfig) Rules(num *big.Int) Rules {
 		IsPQFixedVerify:  c.IsPQFixedVerify(num),
 		IsPQBackup:       c.IsPQBackup(num),
 		IsPQStrict:       c.IsPQStrict(num),
+
+		PQStage:                 c.PQMigrationStage(num),
+		IsPQVerify:              c.IsPQVerify(num),
+		IsPQVerifyExtended:      c.IsPQVerifyExtended(num),
+		IsPQMeasuredGas:         c.IsPQMeasuredGas(num),
+		IsPQExtendedMeasuredGas: c.IsPQExtendedMeasuredGas(num),
+		IsRestrictedEcrecover:   c.IsRestrictedEcrecover(num),
+		IsPQV06Sidecar:          c.IsPQV06Sidecar(num),
+		IsPQEcdsaFreezeBlock:    c.IsPQEcdsaFreezeBlock(num),
 	}
 }

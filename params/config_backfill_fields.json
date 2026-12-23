@@ -366,6 +366,84 @@
     "forkOrderOptional": true
   },
   {
+    "name": "PQV05Stage1Block",
+    "jsonKey": "pqV05Stage1Block",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQV05Stage2Block",
+    "jsonKey": "pqV05Stage2Block",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQV05Stage3Block",
+    "jsonKey": "pqV05Stage3Block",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQV05Stage4Block",
+    "jsonKey": "pqV05Stage4Block",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQVerifyBlock",
+    "jsonKey": "pqVerifyBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQVerifyExtendedBlock",
+    "jsonKey": "pqVerifyExtendedBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQRegistryUpgradeBlock",
+    "jsonKey": "pqRegistryUpgradeBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQRegistryV2UpgradeBlock",
+    "jsonKey": "pqRegistryV2UpgradeBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "RestrictedEcrecoverBlock",
+    "jsonKey": "restrictedEcrecoverBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQMeasuredGasBlock",
+    "jsonKey": "pqMeasuredGasBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQExtendedMeasuredGasBlock",
+    "jsonKey": "pqExtendedMeasuredGasBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQV06SidecarBlock",
+    "jsonKey": "pqV06SidecarBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQEcdsaFreezeBlock",
+    "jsonKey": "pqEcdsaFreezeBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
     "kind": "address",
     "name": "TRC21IssuerSMC",
     "jsonKey": "trc21IssuerSMC",

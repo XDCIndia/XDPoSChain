@@ -1629,6 +1629,17 @@ func activeForksLegacyMapSort(c *ChainConfig, block *big.Int) []string {
 		"PQFixedVerify":          c.IsPQFixedVerify(block),
 		"PQStrict":               c.IsPQStrict(block),
 		"PQTx":                   c.IsPQTx(block),
+		"PQV05Stage1":            c.IsPQV05Stage1(block),
+		"PQV05Stage2":            c.IsPQV05Stage2(block),
+		"PQV05Stage3":            c.IsPQV05Stage3(block),
+		"PQV05Stage4":            c.IsPQV05Stage4(block),
+		"PQVerify":               c.IsPQVerify(block),
+		"PQVerifyExtended":       c.IsPQVerifyExtended(block),
+		"PQMeasuredGas":          c.IsPQMeasuredGas(block),
+		"PQExtendedMeasuredGas":  c.IsPQExtendedMeasuredGas(block),
+		"RestrictedEcrecover":    c.IsRestrictedEcrecover(block),
+		"PQV06Sidecar":           c.IsPQV06Sidecar(block),
+		"PQECDSAFreeze":          c.IsPQEcdsaFreezeBlock(block),
 	}
 	activeForks := make([]string, 0)
 	for fork, active := range features {
@@ -1689,7 +1700,9 @@ func TestActiveForksLegacyMirrorMatchesActiveForks(t *testing.T) {
 	// TIPXDCXReceiverDisableBlock only gates TIPXDCXReceiver without
 	// contributing one; that nets +1. XDPoSV2 is driven by XDPoS.V2 rather than
 	// a top-level field, making the total len(chainConfigForkBlockFields) + 2.
-	wantNames := len(chainConfigForkBlockFields) + 2
+	// The two PQ registry upgrade rows are one-block code installs, not active
+	// forks, and contribute no name.
+	wantNames := len(chainConfigForkBlockFields) + 2 - 2
 	assert.Len(t, covered, wantNames, "the two runs must cover every fork name")
 
 	// Pinning the symmetric difference pins which names each run contributes:

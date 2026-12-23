@@ -64,9 +64,10 @@ func xoneLabChain(id *big.Int) bool {
 }
 
 // XOneBogota reports whether a block at number/time runs the xOne Bogota
-// rules: Amsterdam, bogotaTime reached, on an xOne PQ lab devnet.
+// rules: Amsterdam, bogotaTime reached, on an xOne PQ lab devnet or a WP v0.5
+// post-quantum chain (5150, 5051).
 func XOneBogota(config *params.ChainConfig, number *big.Int, time uint64) bool {
-	if config == nil || config.BogotaTime == nil || !xoneLabChain(config.ChainID) || number == nil {
+	if config == nil || config.BogotaTime == nil || !(xoneLabChain(config.ChainID) || config.IsPQV05Chain()) || number == nil {
 		return false
 	}
 	return config.IsAmsterdam(number) && time >= *config.BogotaTime

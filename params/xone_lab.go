@@ -43,3 +43,13 @@ const xoneFalcon1024LabChainID = 5061
 func IsXOneFalcon1024LabChainID(chainID *big.Int) bool {
 	return chainID != nil && chainID.IsUint64() && chainID.Uint64() == xoneFalcon1024LabChainID
 }
+
+// xonePQV06ChainID is the WP v0.6 post-quantum network 5150. It is not a lab
+// chain: only the frame transaction gate, which sees no chain config, names it
+// by id; every other rule keys on its v0.5 rows (IsPQV05Chain).
+const xonePQV06ChainID = 5150
+
+// IsXOnePQV06ChainID reports whether chainID is the WP v0.6 network 5150.
+func IsXOnePQV06ChainID(chainID *big.Int) bool {
+	return chainID != nil && chainID.IsUint64() && chainID.Uint64() == xonePQV06ChainID
+}

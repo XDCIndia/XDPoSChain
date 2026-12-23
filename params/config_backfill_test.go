@@ -152,6 +152,19 @@ func TestForEachChainConfigForkBlockCoversStandardAndXDCForks(t *testing.T) {
 		"PQConsensusBlock",
 		"PQBackupSwitchBlock",
 		"PQStrictBlock",
+		"PQV05Stage1Block",
+		"PQV05Stage2Block",
+		"PQV05Stage3Block",
+		"PQV05Stage4Block",
+		"PQVerifyBlock",
+		"PQVerifyExtendedBlock",
+		"PQRegistryUpgradeBlock",
+		"PQRegistryV2UpgradeBlock",
+		"RestrictedEcrecoverBlock",
+		"PQMeasuredGasBlock",
+		"PQExtendedMeasuredGasBlock",
+		"PQV06SidecarBlock",
+		"PQEcdsaFreezeBlock",
 	}
 
 	if !reflect.DeepEqual(got, want) {
@@ -1481,6 +1494,16 @@ func TestForEachChainConfigForkOrderSpecialCaseRuleCoversSpecialCaseConstraints(
 		{before: "TIPTRC21FeeBlock", after: "Gas50xBlock"},
 		{before: "Gas50xBlock", after: "Gas2500xBlock"},
 		{before: "Gas50xBlock", after: "TIPXDCXMinerDisableBlock"},
+		{before: "PQV05Stage1Block", after: "PQV05Stage2Block"},
+		{before: "PQV05Stage2Block", after: "PQV05Stage3Block"},
+		{before: "PQV05Stage3Block", after: "PQV05Stage4Block"},
+		{before: "PQVerifyBlock", after: "PQV05Stage3Block"},
+		{before: "PQVerifyBlock", after: "PQVerifyExtendedBlock"},
+		{before: "PQRegistryUpgradeBlock", after: "PQRegistryV2UpgradeBlock"},
+		{before: "PragueBlock", after: "RestrictedEcrecoverBlock"},
+		{before: "PQMeasuredGasBlock", after: "PQExtendedMeasuredGasBlock"},
+		{before: "EIP1559Block", after: "PQV06SidecarBlock"},
+		{before: "PQV05Stage3Block", after: "PQEcdsaFreezeBlock"},
 	}
 
 	if !reflect.DeepEqual(got, want) {

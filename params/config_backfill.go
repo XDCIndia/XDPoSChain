@@ -203,6 +203,17 @@ var chainConfigForkOrderSpecialCaseRules = func() []chainConfigForkOrderSpecialC
 				return before != nil && after != nil && after.Sign() > 0
 			},
 		},
+		// The WP v0.5/v0.6 rows sit outside the linear order (see pq_v05.go).
+		{before: "PQV05Stage1Block", after: "PQV05Stage2Block", shouldValidate: bothPQV05RowsSet},
+		{before: "PQV05Stage2Block", after: "PQV05Stage3Block", shouldValidate: bothPQV05RowsSet},
+		{before: "PQV05Stage3Block", after: "PQV05Stage4Block", shouldValidate: bothPQV05RowsSet},
+		{before: "PQVerifyBlock", after: "PQV05Stage3Block", shouldValidate: bothPQV05RowsSet},
+		{before: "PQVerifyBlock", after: "PQVerifyExtendedBlock", shouldValidate: bothPQV05RowsSet},
+		{before: "PQRegistryUpgradeBlock", after: "PQRegistryV2UpgradeBlock", shouldValidate: bothPQV05RowsSet},
+		{before: "PragueBlock", after: "RestrictedEcrecoverBlock", shouldValidate: bothPQV05RowsSet},
+		{before: "PQMeasuredGasBlock", after: "PQExtendedMeasuredGasBlock", shouldValidate: bothPQV05RowsSet},
+		{before: "EIP1559Block", after: "PQV06SidecarBlock", shouldValidate: bothPQV05RowsSet},
+		{before: "PQV05Stage3Block", after: "PQEcdsaFreezeBlock", shouldValidate: bothPQV05RowsSet},
 	}
 	rules := make([]chainConfigForkOrderSpecialCaseRule, 0, len(ruleDefs))
 	for _, ruleDef := range ruleDefs {
@@ -319,6 +330,19 @@ var chainConfigCompatibilityInsertionDefs = []struct {
 }{
 	{after: "ShanghaiBlock", name: "Gas50xBlock"},
 	{after: "ShanghaiBlock", name: "Gas2500xBlock"},
+	{after: "PQStrictBlock", name: "PQV05Stage1Block"},
+	{after: "PQStrictBlock", name: "PQV05Stage2Block"},
+	{after: "PQStrictBlock", name: "PQV05Stage3Block"},
+	{after: "PQStrictBlock", name: "PQV05Stage4Block"},
+	{after: "PQStrictBlock", name: "PQVerifyBlock"},
+	{after: "PQStrictBlock", name: "PQVerifyExtendedBlock"},
+	{after: "PQStrictBlock", name: "PQRegistryUpgradeBlock"},
+	{after: "PQStrictBlock", name: "PQRegistryV2UpgradeBlock"},
+	{after: "PQStrictBlock", name: "RestrictedEcrecoverBlock"},
+	{after: "PQStrictBlock", name: "PQMeasuredGasBlock"},
+	{after: "PQStrictBlock", name: "PQExtendedMeasuredGasBlock"},
+	{after: "PQStrictBlock", name: "PQV06SidecarBlock"},
+	{after: "PQStrictBlock", name: "PQEcdsaFreezeBlock"},
 }
 
 var chainConfigCompatibilityFields = func() []chainConfigBigIntField {
@@ -552,6 +576,18 @@ var chainConfigTopLevelFields = func() []chainConfigTopLevelField {
 			},
 			shouldInferPresence: func(cfg *ChainConfig) bool {
 				return cfg.XonePQProfileLab != nil
+			},
+		},
+		chainConfigTopLevelField{
+			jsonKey: "pqV05EquivocationPolicy",
+			clone: func(dst, src *ChainConfig) {
+				dst.PQV05EquivocationPolicy = src.PQV05EquivocationPolicy.clone()
+			},
+			marshalValue: func(cfg *ChainConfig) any {
+				return cfg.PQV05EquivocationPolicy
+			},
+			shouldInferPresence: func(cfg *ChainConfig) bool {
+				return cfg.PQV05EquivocationPolicy != nil
 			},
 		},
 		chainConfigTopLevelField{

@@ -236,6 +236,10 @@ func ValidateTransactionWithState(tx *types.Transaction, signer types.Signer, op
 		log.Error("Transaction sender recovery failed", "err", err)
 		return err
 	}
+	// WP v0.5: the pool freezes classical ECDSA transactions from Stage 3.
+	if err := core.PQPoolECDSAFrozen(opts.Config, pendingBlockNumber(opts.CurrentNumber()), opts.State, tx, from); err != nil {
+		return err
+	}
 	// Ensure the transaction nonce is in a valid range
 	next := opts.State.GetNonce(from)
 	if next > tx.Nonce() {

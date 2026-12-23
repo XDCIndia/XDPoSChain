@@ -94,6 +94,21 @@ type ChainConfig struct {
 	PQBackupSwitchBlock *big.Int `json:"pqBackupSwitchBlock,omitempty"`
 	// PQStrictBlock refuses a masternode with no registered key from that epoch.
 	PQStrictBlock *big.Int `json:"pqStrictBlock,omitempty"`
+	// WP v0.5/v0.6 post-quantum rows (chains 5150 and 5051). Nil means never.
+	PQV05Stage1Block           *big.Int                 `json:"pqV05Stage1Block,omitempty"` // PQ registration
+	PQV05Stage2Block           *big.Int                 `json:"pqV05Stage2Block,omitempty"` // hybrid consensus
+	PQV05Stage3Block           *big.Int                 `json:"pqV05Stage3Block,omitempty"` // ECDSA freeze in the pool
+	PQV05Stage4Block           *big.Int                 `json:"pqV05Stage4Block,omitempty"` // pure post-quantum consensus
+	PQVerifyBlock              *big.Int                 `json:"pqVerifyBlock,omitempty"`
+	PQVerifyExtendedBlock      *big.Int                 `json:"pqVerifyExtendedBlock,omitempty"`
+	PQRegistryUpgradeBlock     *big.Int                 `json:"pqRegistryUpgradeBlock,omitempty"`
+	PQRegistryV2UpgradeBlock   *big.Int                 `json:"pqRegistryV2UpgradeBlock,omitempty"`
+	RestrictedEcrecoverBlock   *big.Int                 `json:"restrictedEcrecoverBlock,omitempty"`
+	PQMeasuredGasBlock         *big.Int                 `json:"pqMeasuredGasBlock,omitempty"`
+	PQExtendedMeasuredGasBlock *big.Int                 `json:"pqExtendedMeasuredGasBlock,omitempty"`
+	PQV06SidecarBlock          *big.Int                 `json:"pqV06SidecarBlock,omitempty"`
+	PQEcdsaFreezeBlock         *big.Int                 `json:"pqEcdsaFreezeBlock,omitempty"`
+	PQV05EquivocationPolicy    *PQV05EquivocationPolicy `json:"pqV05EquivocationPolicy,omitempty"`
 	// XonePQPolicy narrows the consensus pair and the account schemes.
 	XonePQPolicy *PQPolicy `json:"xonePqPolicy,omitempty"`
 	// XonePQProfileLab selects a lab profile pair. It is not the hybrid pair above.
@@ -265,6 +280,9 @@ func (c *ChainConfig) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
+	if key := unknownPQConfigKey(raw); key != "" {
+		return fmt.Errorf("invalid chain config: unknown post-quantum row %q", key)
+	}
 	next := ChainConfig(decoded)
 	if err := next.decodeLegacyTIPFixedRewardBlock(raw); err != nil {
 		return err
@@ -361,6 +379,7 @@ func (c *ChainConfig) Clone() *ChainConfig {
 	}
 	clone.XonePQPolicy = c.XonePQPolicy.clone()
 	clone.XonePQProfileLab = c.XonePQProfileLab.clone()
+	clone.PQV05EquivocationPolicy = c.PQV05EquivocationPolicy.clone()
 	if c.BogotaTime != nil {
 		bogota := *c.BogotaTime
 		clone.BogotaTime = &bogota
@@ -437,7 +456,8 @@ func (c *ChainConfig) Equal(other *ChainConfig) bool {
 	if !chainConfigSemanticCliqueEqual(c.Clique, other.Clique) {
 		return false
 	}
-	if !c.XonePQPolicy.equal(other.XonePQPolicy) || !c.XonePQProfileLab.equal(other.XonePQProfileLab) {
+	if !c.XonePQPolicy.equal(other.XonePQPolicy) || !c.XonePQProfileLab.equal(other.XonePQProfileLab) ||
+		!c.PQV05EquivocationPolicy.equal(other.PQV05EquivocationPolicy) {
 		return false
 	}
 	if (c.BogotaTime == nil) != (other.BogotaTime == nil) || (c.BogotaTime != nil && *c.BogotaTime != *other.BogotaTime) {
@@ -695,6 +715,16 @@ func (c *ChainConfig) checkConfigForkOrder(withHints bool) error {
 			return
 		}
 		cur := fork{name: name, block: block, optional: optional}
+		if after, ok := pqV05ForkOrderExempt[name]; ok && c.IsPQV05Chain() {
+			// A WP v0.5 chain keeps these forks out of the linear order; each is
+			// still held to the fork it follows and is not a baseline.
+			if prev, _ := chainConfigForkBlockFieldByName(after); after != "" && block != nil {
+				if v := prev.get(c); v != nil && v.Cmp(block) > 0 {
+					forkOrderErr = forkOrderError(after, v, name, block, "")
+				}
+			}
+			return
+		}
 		if c.xoneLabForkOrderExempt(name) {
 			// xOne lab chains keep the live TIPTRC21FeeBlock below the standard
 			// forks. It stays ordered against the XDC forks it follows and is not
@@ -1029,6 +1059,15 @@ func (c *ChainConfig) Description() string {
 	banner += fmt.Sprintf("  - Prague:                      %-8v\n", c.PragueBlock)
 	banner += fmt.Sprintf("  - Osaka:                       %-8v\n", c.OsakaBlock)
 	banner += fmt.Sprintf("  - Amsterdam:                   %-8v\n", c.AmsterdamBlock)
+	if c.IsPQV05Chain() {
+		banner += "Post-quantum WP v0.5/v0.6 rows:\n"
+		for _, r := range c.pqV05Rows() {
+			banner += fmt.Sprintf("  - %-27s %-8v\n", r.key+":", r.block)
+		}
+		if p := c.PQV05EquivocationPolicy; p != nil {
+			banner += fmt.Sprintf("  - %-27s %v/%s\n", "pqV05EquivocationPolicy:", p.ActivationBlock, p.Penalty)
+		}
+	}
 	banner += fmt.Sprintf("  - TIPEpochHalving:             %-8v\n", c.TIPEpochHalvingBlock)
 	banner += fmt.Sprintf("  - TIPProportionalReward:       %-8v\n", c.TIPProportionalRewardBlock)
 	banner += fmt.Sprintf("  - TRC21IssuerSMC:              %-8s\n", c.TRC21IssuerSMC)
@@ -1067,7 +1106,7 @@ func (c *ChainConfig) GatherForks() []uint64 {
 // ActiveForks returns the list of active forks at the given block height.
 // The returned list is sorted in ascending ASCII order.
 func (c *ChainConfig) ActiveForks(block *big.Int) []string {
-	activeForks := make([]string, 0, 41)
+	activeForks := make([]string, 0, 52)
 	if c.IsAmsterdam(block) {
 		activeForks = append(activeForks, "Amsterdam")
 	}
@@ -1128,8 +1167,17 @@ func (c *ChainConfig) ActiveForks(block *big.Int) []string {
 	if c.IsPQConsensus(block) {
 		activeForks = append(activeForks, "PQConsensus")
 	}
+	if c.IsPQEcdsaFreezeBlock(block) {
+		activeForks = append(activeForks, "PQECDSAFreeze")
+	}
+	if c.IsPQExtendedMeasuredGas(block) {
+		activeForks = append(activeForks, "PQExtendedMeasuredGas")
+	}
 	if c.IsPQFixedVerify(block) {
 		activeForks = append(activeForks, "PQFixedVerify")
+	}
+	if c.IsPQMeasuredGas(block) {
+		activeForks = append(activeForks, "PQMeasuredGas")
 	}
 	if c.IsPQStrict(block) {
 		activeForks = append(activeForks, "PQStrict")
@@ -1137,11 +1185,35 @@ func (c *ChainConfig) ActiveForks(block *big.Int) []string {
 	if c.IsPQTx(block) {
 		activeForks = append(activeForks, "PQTx")
 	}
+	if c.IsPQV05Stage1(block) {
+		activeForks = append(activeForks, "PQV05Stage1")
+	}
+	if c.IsPQV05Stage2(block) {
+		activeForks = append(activeForks, "PQV05Stage2")
+	}
+	if c.IsPQV05Stage3(block) {
+		activeForks = append(activeForks, "PQV05Stage3")
+	}
+	if c.IsPQV05Stage4(block) {
+		activeForks = append(activeForks, "PQV05Stage4")
+	}
+	if c.IsPQV06Sidecar(block) {
+		activeForks = append(activeForks, "PQV06Sidecar")
+	}
+	if c.IsPQVerify(block) {
+		activeForks = append(activeForks, "PQVerify")
+	}
+	if c.IsPQVerifyExtended(block) {
+		activeForks = append(activeForks, "PQVerifyExtended")
+	}
 	if c.IsPetersburg(block) {
 		activeForks = append(activeForks, "Petersburg")
 	}
 	if c.IsPrague(block) {
 		activeForks = append(activeForks, "Prague")
+	}
+	if c.IsRestrictedEcrecover(block) {
+		activeForks = append(activeForks, "RestrictedEcrecover")
 	}
 	if c.IsShanghai(block) {
 		activeForks = append(activeForks, "Shanghai")

@@ -326,8 +326,11 @@ func pqCandidateOwnerSlot(a common.Address) common.Hash {
 // type 0x00 to 0x04 transaction from an account with a non-zero registry
 // entry in view (the parent state of the block) is invalid, except a 0x89
 // sign transaction from a candidate of the 0x88 contract, which has no PQ
-// signing path yet.
+// signing path yet. It also applies the WP v0.5 ECDSA freeze (PQECDSAFrozen).
 func PQRefusesClassical(cfg *params.ChainConfig, number *big.Int, view vm.StateDB, tx *types.Transaction, from common.Address) error {
+	if err := PQECDSAFrozen(cfg, number, view, tx, from); err != nil {
+		return err
+	}
 	if view == nil || tx.Type() > types.SetCodeTxType || !pqActiveAt(cfg, number) {
 		return nil
 	}
