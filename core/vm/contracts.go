@@ -188,9 +188,10 @@ var PrecompiledContractsOsaka = PrecompiledContracts{
 }
 
 // pqMLDSA65 is the ML-DSA-65 verify precompile at 0x0113.
-// Gas: 16,000 + 6 * ceil(len(msg)/32). Never reverts; returns 0x01 on valid, 0x00 otherwise.
-// docs/xdc/pq-5051-format.md section 5.
-type pqMLDSA65 struct{}
+// Gas: 16,000 + 6 * ceil(len(msg)/32), 20,000 base when measured (the
+// pqMeasuredGasBlock row of the v0.5 chains). Never reverts; returns 0x01 on
+// valid, 0x00 otherwise. docs/xdc/pq-5051-format.md section 5.
+type pqMLDSA65 struct{ measured bool }
 
 func (p *pqMLDSA65) RequiredGas(input []byte) uint64 {
 	const pkSize = pqsig.MLDSA65PublicKeySize
@@ -198,6 +199,9 @@ func (p *pqMLDSA65) RequiredGas(input []byte) uint64 {
 	msgLen := 0
 	if len(input) > pkSize+sigSize {
 		msgLen = len(input) - pkSize - sigSize
+	}
+	if p.measured {
+		return pqMsgGas(20000, msgLen)
 	}
 	return 16000 + 6*uint64((msgLen+31)/32)
 }
@@ -220,9 +224,10 @@ func (p *pqMLDSA65) Run(input []byte) ([]byte, error) {
 }
 
 // pqSLHDSA128s is the SLH-DSA-SHA2-128s verify precompile at 0x0115.
-// Gas: 60,000 + 6 * ceil(len(msg)/32). Never reverts; returns 0x01 on valid, 0x00 otherwise.
-// docs/xdc/pq-5051-format.md section 5.
-type pqSLHDSA128s struct{}
+// Gas: 60,000 + 6 * ceil(len(msg)/32), 105,000 base when measured (the
+// pqMeasuredGasBlock row of the v0.5 chains). Never reverts; returns 0x01 on
+// valid, 0x00 otherwise. docs/xdc/pq-5051-format.md section 5.
+type pqSLHDSA128s struct{ measured bool }
 
 func (p *pqSLHDSA128s) RequiredGas(input []byte) uint64 {
 	const pkSize = pqsig.SLHDSASHA2128sPublicKeySize
@@ -230,6 +235,9 @@ func (p *pqSLHDSA128s) RequiredGas(input []byte) uint64 {
 	msgLen := 0
 	if len(input) > pkSize+sigSize {
 		msgLen = len(input) - pkSize - sigSize
+	}
+	if p.measured {
+		return pqMsgGas(105000, msgLen)
 	}
 	return 60000 + 6*uint64((msgLen+31)/32)
 }
@@ -380,6 +388,8 @@ func pqFixedMLDSA44() *pqFixedVerify {
 
 func activePrecompiledContracts(rules params.Rules) PrecompiledContracts {
 	switch {
+	case pqV05Active(rules):
+		return pqV05Precompiles(rules)
 	case rules.IsPQFixedVerify:
 		out := maps.Clone(PrecompiledContractsPQ)
 		out[pqFixedMLDSA87Addr] = pqFixedMLDSA87()
@@ -412,6 +422,8 @@ func ActivePrecompiledContracts(rules params.Rules) PrecompiledContracts {
 // ActivePrecompiles returns the precompile addresses enabled with the current configuration.
 func ActivePrecompiles(rules params.Rules) []common.Address {
 	switch {
+	case pqV05Active(rules):
+		return pqV05Addresses(rules)
 	case rules.IsPQFixedVerify:
 		return append(append([]common.Address{}, PrecompiledAddressesPQ...), pqFixedMLDSA87Addr, pqFixedMLDSA44Addr)
 	case rules.IsPQBlock:
@@ -459,6 +471,9 @@ func RunPrecompiledContract(evm *EVM, p PrecompiledContract, input []byte, suppl
 	}
 	suppliedGas -= gasCost
 	output, err := p.Run(input)
+	if _, ok := p.(*ecrecover); ok && err == nil && evm != nil && evm.restrictedEcrecover() {
+		return evm.restrictEcrecover(input, output, suppliedGas, logger)
+	}
 	return output, suppliedGas, err
 }
 

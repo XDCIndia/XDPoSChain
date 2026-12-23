@@ -5,6 +5,7 @@ import (
 	_ "embed" // the PQ registry runtimes
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -56,26 +57,40 @@ func pqRegistryCode(v2 bool, genesis common.Hash) []byte {
 	return code
 }
 
-// ApplyPQRegistryUpgrade installs the registry runtime of the block's upgrade
-// row at 0x…009b, keeping its storage, balance and nonce: v2/v0.6 at
-// pqRegistryV2UpgradeBlock (which wins when both rows are the same block),
-// else v1 at pqRegistryUpgradeBlock. It runs before the first transaction.
-func ApplyPQRegistryUpgrade(evm *vm.EVM) {
-	config, number := evm.ChainConfig(), evm.Context.BlockNumber
+// PQRegistryUpgradeCode is the runtime the upgrade rows install at number:
+// the WP v0.6 runtime (the legacy v2 on the pre-reset QNet 5051 genesis) at
+// pqRegistryV2UpgradeBlock, which wins when both rows are the same block, else
+// v1 at pqRegistryUpgradeBlock, else nil. Block 0 never upgrades.
+func PQRegistryUpgradeCode(config *params.ChainConfig, number *big.Int, genesis func() common.Hash) []byte {
 	if number == nil || number.Sign() == 0 {
-		return
+		return nil
 	}
 	at := func(b *big.Int) bool { return b != nil && b.Cmp(number) == 0 }
-	v2 := at(config.PQRegistryV2UpgradeBlock)
-	if !v2 && !at(config.PQRegistryUpgradeBlock) {
-		return
+	switch {
+	case at(config.PQRegistryV2UpgradeBlock):
+		var g common.Hash
+		if genesis != nil {
+			g = genesis()
+		}
+		return pqRegistryCode(true, g)
+	case at(config.PQRegistryUpgradeBlock):
+		return pqRegistryCode(false, common.Hash{})
 	}
-	var genesis common.Hash
-	if v2 && evm.Context.GetHash != nil {
-		genesis = evm.Context.GetHash(0)
+	return nil
+}
+
+// ApplyPQRegistryUpgrade installs the registry runtime of the block's upgrade
+// row at 0x…009b (PQRegistryUpgradeCode), keeping its storage, balance and
+// nonce. It runs before the first transaction.
+func ApplyPQRegistryUpgrade(evm *vm.EVM) {
+	var genesis func() common.Hash
+	if get := evm.Context.GetHash; get != nil {
+		genesis = func() common.Hash { return get(0) }
 	}
-	evm.StateDB.SetCode(PQV05RegistryAddress, pqRegistryCode(v2, genesis))
-	evm.StateDB.Finalise(false)
+	if code := PQRegistryUpgradeCode(evm.ChainConfig(), evm.Context.BlockNumber, genesis); code != nil {
+		evm.StateDB.SetCode(PQV05RegistryAddress, code)
+		evm.StateDB.Finalise(false)
+	}
 }
 
 // Storage layout of the registry (WP v0.5 slot map) and of 0x88.
@@ -268,6 +283,10 @@ func pqV05EffectiveKey(st vm.StateDB, candidate common.Address, epoch uint64) (p
 	return pqCandidateKey{}, false
 }
 
+// ErrECDSAFrozen is a classical ECDSA transaction (types 0x00 to 0x04) under
+// the WP v0.5 Stage 3/4 freeze.
+var ErrECDSAFrozen = errors.New("classical ECDSA transaction frozen in post-quantum Stage 3/4")
+
 // PQECDSAFrozen is the block rule of the v0.5 ECDSA freeze: with Stage 3 or 4
 // and pqEcdsaFreezeBlock active, a type 0x00 to 0x04 transaction is invalid,
 // except the 0x89 sign transaction of an 0x88 candidate, checked on view (the
@@ -290,5 +309,5 @@ func pqECDSAFrozen(freeze bool, cfg *params.ChainConfig, number *big.Int, view v
 		view.GetState(common.MasternodeVotingSMCBinary, pqCandidateOwnerSlot(from)) != (common.Hash{}) {
 		return nil
 	}
-	return fmt.Errorf("%w: classical ECDSA transaction type %d frozen in post-quantum Stage 3/4", ErrTxTypeNotSupported, tx.Type())
+	return fmt.Errorf("%w: %w: type 0x%02x from %s", ErrTxTypeNotSupported, ErrECDSAFrozen, tx.Type(), from)
 }

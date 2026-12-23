@@ -317,6 +317,7 @@ type Rules struct {
 	IsPQStrict       bool
 
 	// WP v0.5/v0.6 rows.
+	IsPQV05Chain            bool
 	PQStage                 PQMigrationStage
 	IsPQVerify              bool
 	IsPQVerifyExtended      bool
@@ -369,6 +370,7 @@ func (c *ChainConfig) Rules(num *big.Int) Rules {
 		IsPQBackup:       c.IsPQBackup(num),
 		IsPQStrict:       c.IsPQStrict(num),
 
+		IsPQV05Chain:            c.IsPQV05Chain(),
 		PQStage:                 c.PQMigrationStage(num),
 		IsPQVerify:              c.IsPQVerify(num),
 		IsPQVerifyExtended:      c.IsPQVerifyExtended(num),
