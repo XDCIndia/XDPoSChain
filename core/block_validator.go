@@ -86,6 +86,11 @@ func (v *BlockValidator) ValidateBody(block *types.Block) error {
 	if hash := types.DeriveSha(block.Transactions(), trie.NewStackTrie(nil)); hash != header.TxHash {
 		return fmt.Errorf("transaction root hash mismatch: have %x, want %x", hash, header.TxHash)
 	}
+	// WP v0.6: the body epoch proof against the header epochProofHash (slot 9). Before
+	// pqV06SidecarBlock, and on every chain without the row, neither may be present.
+	if err := types.VerifyEpochProofCommitment(header, block.V06Tail(), v.config.IsPQV06Sidecar(header.Number)); err != nil {
+		return err
+	}
 	// The parent is asked a weaker question than the block above: all its execution needs is a
 	// state to run against, not a proof that this node ran it. A side entry written by
 	// writeBlockWithoutState has no state, so it lands in the pruned-ancestor branch, which sends

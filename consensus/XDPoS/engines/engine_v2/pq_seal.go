@@ -359,6 +359,12 @@ func (x *XDPoS_v2) VerifyPQSeal(chain consensus.ChainReader, header *types.Heade
 	if !x.chainConfig.IsPQConsensus(header.Number) {
 		return nil
 	}
+	// A v0.6 header is checked in the form it was sealed in, with the sidecar's seal and
+	// QC signatures; a pruned historical one is not checked.
+	header, err := x.v06SealForm(header)
+	if err != nil || header == nil {
+		return err
+	}
 	switchNum := header.Number.Uint64()
 	isSwitch, _, err := x.IsEpochSwitch(header)
 	if err != nil {

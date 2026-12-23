@@ -46,6 +46,11 @@ var (
 	// to the current node.
 	ErrFutureBlock = errors.New("block in the future")
 
+	// ErrSidecarMissing is returned when a post-quantum WP v0.6 block is checked
+	// before its consensus sidecar (QC signatures and seal) is held. The block is
+	// not invalid: the caller fetches the sidecar and retries.
+	ErrSidecarMissing = errors.New("v0.6 consensus sidecar not held")
+
 	// ErrInvalidNumber is returned if a block's number doesn't equal it's parent's
 	// plus one.
 	ErrInvalidNumber = errors.New("invalid block number")

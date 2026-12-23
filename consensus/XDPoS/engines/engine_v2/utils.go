@@ -85,6 +85,10 @@ func (x *XDPoS_v2) ecrecoverWith(header *types.Header) (common.Address, error) {
 	if address, known := x.signatures.Get(hash); known {
 		return address, nil
 	}
+	if len(header.Extra) > 0 && header.Extra[0] == types.ExtraV3Version {
+		// v0.6: the seal is in the sidecar; verifyHeader binds its signer to the coinbase.
+		return header.Coinbase, nil
+	}
 	if x.profileActive(header.Number.Uint64()) {
 		signer, err := x.profileSealSignerHeaderOnly(header)
 		if err != nil {
