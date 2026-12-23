@@ -262,6 +262,10 @@ func ValidateTransactionWithState(tx *types.Transaction, signer types.Signer, op
 	// A pooled tx can only be included from the next block onwards, so gas
 	// schedule lookups below resolve the fork tier at that height.
 	pendingNumber := pendingBlockNumber(number)
+	// WP v0.5 Stage 3/4: the pool freezes classical ECDSA from the stage alone.
+	if err := core.PQV05RefusesECDSA(opts.Config, pendingNumber, opts.State, tx, from, opts.Config.IsECDSAFreezePool(pendingNumber)); err != nil {
+		return err
+	}
 	if to != nil {
 		if value, ok := opts.Trc21FeeCapacity[*to]; ok {
 			feeCapacity = value

@@ -102,6 +102,8 @@ type ChainConfig struct {
 	BogotaTime *uint64 `json:"bogotaTime,omitempty"`
 	// XDCFrameFeeRule is "burn" or "coinbase". An absent key means coinbase once BogotaTime is set.
 	XDCFrameFeeRule string `json:"xdcFrameFeeRule,omitempty"`
+	// PQV05Rows are the WP v0.5/v0.6 post-quantum rows (config_pqv05.go).
+	PQV05Rows
 
 	TIP2019Block                *big.Int `json:"tip2019Block,omitempty"`
 	TIPSigningBlock             *big.Int `json:"tipSigningBlock,omitempty"`
@@ -361,6 +363,7 @@ func (c *ChainConfig) Clone() *ChainConfig {
 	}
 	clone.XonePQPolicy = c.XonePQPolicy.clone()
 	clone.XonePQProfileLab = c.XonePQProfileLab.clone()
+	clone.PQV05Rows = c.PQV05Rows.clone()
 	if c.BogotaTime != nil {
 		bogota := *c.BogotaTime
 		clone.BogotaTime = &bogota
@@ -437,7 +440,7 @@ func (c *ChainConfig) Equal(other *ChainConfig) bool {
 	if !chainConfigSemanticCliqueEqual(c.Clique, other.Clique) {
 		return false
 	}
-	if !c.XonePQPolicy.equal(other.XonePQPolicy) || !c.XonePQProfileLab.equal(other.XonePQProfileLab) {
+	if !c.XonePQPolicy.equal(other.XonePQPolicy) || !c.XonePQProfileLab.equal(other.XonePQProfileLab) || !c.PQV05Rows.equal(other.PQV05Rows) {
 		return false
 	}
 	if (c.BogotaTime == nil) != (other.BogotaTime == nil) || (c.BogotaTime != nil && *c.BogotaTime != *other.BogotaTime) {

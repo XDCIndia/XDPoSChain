@@ -313,6 +313,7 @@ type Rules struct {
 	IsPQFixedVerify  bool
 	IsPQBackup       bool
 	IsPQStrict       bool
+	PQV05Rules
 }
 
 // Rules returns the fork rules that apply at the given block number.
@@ -356,5 +357,6 @@ func (c *ChainConfig) Rules(num *big.Int) Rules {
 		IsPQFixedVerify:  c.IsPQFixedVerify(num),
 		IsPQBackup:       c.IsPQBackup(num),
 		IsPQStrict:       c.IsPQStrict(num),
+		PQV05Rules:       c.pqV05Rules(num),
 	}
 }

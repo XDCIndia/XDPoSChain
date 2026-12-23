@@ -147,14 +147,16 @@ func ApplyEIP7997HardFork(config *params.ChainConfig, statedb vm.StateDB, blockN
 }
 
 // ApplyBlockLevelHooks applies the block level state changes block processing
-// performs before the first transaction: the two statedb mutations, then the
-// parent hash history write. The caller owns the EVM; the DAO fork stays out,
-// as upstream core.PreExecution leaves it out (ethereum/go-ethereum#34812).
+// performs before the first transaction: the statedb mutations (the
+// PQRegistry upgrade rows included), then the parent hash history write. The
+// caller owns the EVM; the DAO fork stays out, as upstream core.PreExecution
+// leaves it out (ethereum/go-ethereum#34812).
 func ApplyBlockLevelHooks(parentHash common.Hash, evm *vm.EVM) {
 	config, blockNumber := evm.ChainConfig(), evm.Context.BlockNumber
 	ApplyTIPSigningHardFork(config, evm.StateDB, blockNumber)
 	ApplyMulticall3HardFork(config, evm.StateDB, blockNumber)
 	ApplyEIP7997HardFork(config, evm.StateDB, blockNumber)
+	ApplyPQRegistryUpgrade(evm)
 	ProcessParentBlockHash(parentHash, evm)
 }
 

@@ -138,6 +138,28 @@ func (d *chainConfigDigest) writeChainConfig(cfg *params.ChainConfig) {
 	d.writePQProfile(cfg.XonePQProfileLab)
 	d.writeOptionalUint64(cfg.BogotaTime)
 	d.writeString(cfg.XDCFrameFeeRule)
+	d.writePQV05Rows(cfg.PQV05Rows)
+}
+
+// writePQV05Rows appends the WP v0.5/v0.6 rows. A config with none of them
+// appends nothing, so every earlier digest stays the same.
+func (d *chainConfigDigest) writePQV05Rows(r params.PQV05Rows) {
+	if r == (params.PQV05Rows{}) {
+		return
+	}
+	d.writeByte(0x05)
+	for _, b := range []*big.Int{
+		r.PQV05Stage1Block, r.PQV05Stage2Block, r.PQV05Stage3Block, r.PQV05Stage4Block,
+		r.PQVerifyBlock, r.PQVerifyExtendedBlock, r.PQRegistryUpgradeBlock, r.PQRegistryV2UpgradeBlock,
+		r.RestrictedEcrecoverBlock, r.PQMeasuredGasBlock, r.PQExtendedMeasuredGasBlock,
+		r.PQV06SidecarBlock, r.PQEcdsaFreezeBlock,
+	} {
+		d.writeBigInt(b)
+	}
+	if d.writeNilMarker(r.PQV05EquivocationPolicy == nil) {
+		d.writeBigInt(r.PQV05EquivocationPolicy.ActivationBlock)
+		d.writeString(r.PQV05EquivocationPolicy.Penalty)
+	}
 }
 
 func (d *chainConfigDigest) writePQPolicy(p *params.PQPolicy) {
