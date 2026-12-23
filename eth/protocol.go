@@ -22,17 +22,21 @@ import (
 	"math/big"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/pqsidecar"
 	"github.com/XinFinOrg/XDPoSChain/core"
 	"github.com/XinFinOrg/XDPoSChain/core/forkid"
 	"github.com/XinFinOrg/XDPoSChain/core/txpool"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/event"
+	"github.com/XinFinOrg/XDPoSChain/params"
 	"github.com/XinFinOrg/XDPoSChain/rlp"
 )
 
 // Constants to match up protocol versions and messages
 const (
 	xdc100 = 100
+	xdc110 = 110 // post-quantum WP v0.6: the eth/100 layout with request ids and 0xe5-0xe8
+	xdc111 = 111 // xdc110 with the announce-and-fetch codes 0xe9-0xec
 	xdc164 = 164 // eth64
 	xdc165 = 165 // eth65
 )
@@ -44,7 +48,21 @@ var protocolName = "eth"
 var ProtocolVersions = []uint{xdc165, xdc164, xdc100}
 
 // protocolLengths are the number of implemented message corresponding to different protocol versions.
-var protocolLengths = map[uint]uint64{xdc165: 230, xdc164: 227, xdc100: 227}
+var protocolLengths = map[uint]uint64{xdc165: 230, xdc164: 227, xdc100: 227, xdc110: pqsidecar.Length, xdc111: pqsidecar.LengthAF}
+
+// pqV06ProtocolVersions are the versions offered on a chain with pqV06SidecarBlock: the
+// post-quantum sidecar versions first, then xdc100. xdc164 and xdc165 are left out because
+// they use 0xe5 for pooled transactions and would win the negotiation between two of these
+// nodes over xdc111.
+var pqV06ProtocolVersions = []uint{xdc111, xdc110, xdc100}
+
+// protocolVersionsFor returns the versions to offer on a chain.
+func protocolVersionsFor(config *params.ChainConfig) []uint {
+	if config != nil && config.PQV06SidecarBlock != nil {
+		return pqV06ProtocolVersions
+	}
+	return ProtocolVersions
+}
 
 const protocolMaxMsgSize = 10 * 1024 * 1024 // Maximum cap on the size of a protocol message
 
@@ -248,6 +266,7 @@ func (request *newBlockData) sanityCheck() error {
 type blockBody struct {
 	Transactions []*types.Transaction // Transactions contained within a block
 	Uncles       []*types.Header      // Uncles contained within a block
+	V06Tail      []rlp.RawValue       `rlp:"tail"` // v0.6 body epoch proof, see types.Body
 }
 
 // blockBodiesData is the network packet for block content distribution.

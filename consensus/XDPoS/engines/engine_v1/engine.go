@@ -181,6 +181,9 @@ func (x *XDPoS_v1) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	if header.Number == nil {
 		return utils.ErrUnknownBlock
 	}
+	if len(header.V06Tail) != 0 {
+		return types.ErrV06HeaderTail // the v0.6 slot 9 never applies to a V1 block
+	}
 	number := header.Number.Uint64()
 	if fullVerify {
 		if header.Number.Uint64() > x.config.Epoch && len(header.Validator) == 0 {

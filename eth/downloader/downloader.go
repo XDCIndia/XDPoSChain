@@ -36,6 +36,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/log"
 	"github.com/XinFinOrg/XDPoSChain/metrics"
 	"github.com/XinFinOrg/XDPoSChain/params"
+	"github.com/XinFinOrg/XDPoSChain/rlp"
 	"github.com/XinFinOrg/XDPoSChain/trie"
 )
 
@@ -175,6 +176,8 @@ type Downloader struct {
 	bodyFetchHook    func([]*types.Header) // Method to call upon starting a block body fetch
 	receiptFetchHook func([]*types.Header) // Method to call upon starting a receipt fetch
 	chainInsertHook  func([]*fetchResult)  // Method to call upon inserting a chain of blocks (possibly in multiple invocations)
+
+	awaitSidecars func([]*types.Header) // fetches the v0.6 sidecars of a batch; nil: none
 }
 
 // LightChain encapsulates functions required to synchronise a light chain.
@@ -996,10 +999,10 @@ func (d *Downloader) fetchHeaders(p *peerConnection, from uint64, pivot uint64) 
 	// that erroneously blames the leader for an invalid chain.  Fall back to
 	// sequential (non-skeleton) fetching when the peer count is too small to
 	// support concurrent fill workers; sequential is slower but never stalls.
-	skeleton := false // disabled: xOneRS/GP5 fill hashes diverge from pq5051 header decoding
-	request := time.Now()         // time of the last skeleton fetch request
-	timeout := time.NewTimer(0)   // timer to dump a non-responsive active peer
-	<-timeout.C                   // timeout channel should be initially empty
+	skeleton := false           // disabled: xOneRS/GP5 fill hashes diverge from pq5051 header decoding
+	request := time.Now()       // time of the last skeleton fetch request
+	timeout := time.NewTimer(0) // timer to dump a non-responsive active peer
+	<-timeout.C                 // timeout channel should be initially empty
 	defer timeout.Stop()
 
 	var ttl time.Duration
@@ -1200,7 +1203,7 @@ func (d *Downloader) fetchBodies(from uint64) error {
 	var (
 		deliver = func(packet dataPack) (int, error) {
 			pack := packet.(*bodyPack)
-			return d.queue.DeliverBodies(pack.peerId, pack.transactions, pack.uncles)
+			return d.queue.DeliverBodies(pack.peerId, pack.transactions, pack.uncles, pack.tails)
 		}
 		expire   = func() map[string]int { return d.queue.ExpireBodies(d.requestTTL()) }
 		fetch    = func(p *peerConnection, req *fetchRequest) error { return p.FetchBodies(req) }
@@ -1778,6 +1781,13 @@ func (d *Downloader) importBlockResults(results []*fetchResult) error {
 	// parent, and a checkpoint on a fork keeps its parent's state out of reach
 	// however the batch is split.
 	for _, segment := range d.splitBlocksForVerification(blocks) {
+		if d.awaitSidecars != nil {
+			headers := make([]*types.Header, len(segment))
+			for i, b := range segment {
+				headers[i] = b.Header()
+			}
+			d.awaitSidecars(headers)
+		}
 		if index, err := d.blockchain.InsertChain(segment); err != nil {
 			// A local condition says nothing about the peer that served the blocks, so it must
 			// not become the errInvalidChain that drops it. See localInsertFailure.
@@ -2238,7 +2248,16 @@ func (d *Downloader) DeliverHeaders(id string, headers []*types.Header) (err err
 
 // DeliverBodies injects a new batch of block bodies received from a remote node.
 func (d *Downloader) DeliverBodies(id string, transactions [][]*types.Transaction, uncles [][]*types.Header) (err error) {
-	return d.deliver(id, d.bodyCh, &bodyPack{id, transactions, uncles}, bodyInMeter, bodyDropMeter)
+	return d.DeliverBodiesV06(id, transactions, uncles, nil)
+}
+
+// SetSidecarWaiter sets the wait for the v0.6 consensus sidecars of a batch before it is
+// imported. It is called once, before the first sync.
+func (d *Downloader) SetSidecarWaiter(wait func([]*types.Header)) { d.awaitSidecars = wait }
+
+// DeliverBodiesV06 is DeliverBodies with the v0.6 body tails (the epoch proofs).
+func (d *Downloader) DeliverBodiesV06(id string, transactions [][]*types.Transaction, uncles [][]*types.Header, tails [][]rlp.RawValue) (err error) {
+	return d.deliver(id, d.bodyCh, &bodyPack{id, transactions, uncles, tails}, bodyInMeter, bodyDropMeter)
 }
 
 // DeliverReceipts injects a new batch of receipts received from a remote node.

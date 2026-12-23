@@ -18,6 +18,7 @@ package fetcher
 
 import (
 	"errors"
+	"fmt"
 	"math/big"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/trie"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
+	"github.com/XinFinOrg/XDPoSChain/consensus"
 	"github.com/XinFinOrg/XDPoSChain/consensus/ethash"
 	"github.com/XinFinOrg/XDPoSChain/core"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
@@ -939,4 +941,39 @@ func TestBlockMemoryExhaustionAttack(t *testing.T) {
 		verifyImportEvent(t, imported, true)
 	}
 	verifyImportDone(t, imported)
+}
+
+// A propagated v0.6 block that arrives before its consensus sidecar is parked, not imported,
+// and its peer is not dropped.
+func TestSidecarMissingBlockIsParked(t *testing.T) {
+	hashes, blocks := makeChain(1, 0, genesis)
+	tester := newTester()
+	defer tester.fetcher.Stop()
+	parked := make(chan *types.Block, 1)
+	tester.fetcher.SetSidecarParking(func(peer string, b *types.Block) {
+		if peer == "v06" {
+			parked <- b
+		}
+	})
+	tester.fetcher.verifyHeader = func(*types.Header) error {
+		return fmt.Errorf("%w: block 1", consensus.ErrSidecarMissing)
+	}
+	tester.fetcher.insertBlock = func(*types.Block) error {
+		t.Error("block imported without its sidecar")
+		return nil
+	}
+	tester.fetcher.Enqueue("v06", blocks[hashes[0]])
+	select {
+	case b := <-parked:
+		if b.Hash() != hashes[0] {
+			t.Fatal("parked a different block")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("block not parked")
+	}
+	tester.lock.RLock()
+	defer tester.lock.RUnlock()
+	if tester.drops["v06"] {
+		t.Fatal("peer dropped for a missing sidecar")
+	}
 }

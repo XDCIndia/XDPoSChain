@@ -85,6 +85,12 @@ type Header struct {
 
 	// BaseFee was added by EIP-1559 and is ignored in legacy headers.
 	BaseFee *big.Int `json:"baseFeePerGas" rlp:"optional"`
+
+	// V06Tail holds the list items after BaseFee. It is empty on every header
+	// except a WP v0.6 header, which carries seven empty placeholders and the
+	// epoch proof hash in slot 9 (see EpochProofHash). The engine refuses a
+	// non-empty tail before pqV06SidecarBlock.
+	V06Tail []rlp.RawValue `json:"-" rlp:"tail"`
 }
 
 // field type overrides for gencodec
@@ -242,6 +248,9 @@ func (h *Header) EmptyReceipts() bool {
 type Body struct {
 	Transactions []*Transaction
 	Uncles       []*Header
+	// V06Tail is empty, or the WP v0.6 epoch proof as [0x80, rlp([epoch, proof])]
+	// (see EpochProof).
+	V06Tail []rlp.RawValue `rlp:"tail"`
 }
 
 // Block represents an Ethereum block.
@@ -265,6 +274,7 @@ type Block struct {
 	header       *Header
 	uncles       []*Header
 	transactions Transactions
+	v06Tail      []rlp.RawValue // the body epoch proof items, see Body.V06Tail
 
 	// caches
 	hash atomic.Pointer[common.Hash]
@@ -295,9 +305,10 @@ type StorageBlock Block
 
 // "external" block encoding. used for eth protocol, etc.
 type extblock struct {
-	Header *Header
-	Txs    []*Transaction
-	Uncles []*Header
+	Header  *Header
+	Txs     []*Transaction
+	Uncles  []*Header
+	V06Tail []rlp.RawValue `rlp:"tail"`
 }
 
 // [deprecated by eth/63]
@@ -348,6 +359,7 @@ func NewBlock(header *Header, body *Body, receipts []*Receipt, hasher TrieHasher
 			b.uncles[i] = CopyHeader(uncles[i])
 		}
 	}
+	b.v06Tail = copyRawValues(body.V06Tail)
 
 	return b
 }
@@ -380,6 +392,7 @@ func CopyHeader(h *Header) *Header {
 		cpy.Penalties = make([]byte, len(h.Penalties))
 		copy(cpy.Penalties, h.Penalties)
 	}
+	cpy.V06Tail = copyRawValues(h.V06Tail)
 	return &cpy
 }
 
@@ -390,7 +403,7 @@ func (b *Block) DecodeRLP(s *rlp.Stream) error {
 	if err := s.Decode(&eb); err != nil {
 		return err
 	}
-	b.header, b.uncles, b.transactions = eb.Header, eb.Uncles, eb.Txs
+	b.header, b.uncles, b.transactions, b.v06Tail = eb.Header, eb.Uncles, eb.Txs, eb.V06Tail
 	b.size.Store(rlp.ListSize(size))
 	return nil
 }
@@ -398,9 +411,10 @@ func (b *Block) DecodeRLP(s *rlp.Stream) error {
 // EncodeRLP serializes a block as RLP.
 func (b *Block) EncodeRLP(w io.Writer) error {
 	return rlp.Encode(w, extblock{
-		Header: b.header,
-		Txs:    b.transactions,
-		Uncles: b.uncles,
+		Header:  b.header,
+		Txs:     b.transactions,
+		Uncles:  b.uncles,
+		V06Tail: b.v06Tail,
 	})
 }
 
@@ -417,7 +431,7 @@ func (b *StorageBlock) DecodeRLP(s *rlp.Stream) error {
 // Body returns the non-header content of the block.
 // Note the returned data is not an independent copy.
 func (b *Block) Body() *Body {
-	return &Body{b.transactions, b.uncles}
+	return &Body{b.transactions, b.uncles, b.v06Tail}
 }
 
 // Accessors for body data. These do not return a copy because the content
@@ -522,6 +536,7 @@ func (b *Block) WithSeal(header *Header) *Block {
 		header:       CopyHeader(header),
 		transactions: b.transactions,
 		uncles:       b.uncles,
+		v06Tail:      b.v06Tail,
 	}
 }
 
@@ -532,6 +547,7 @@ func (b *Block) WithBody(body Body) *Block {
 		header:       b.header,
 		transactions: slices.Clone(body.Transactions),
 		uncles:       make([]*Header, len(body.Uncles)),
+		v06Tail:      copyRawValues(body.V06Tail),
 	}
 	for i := range body.Uncles {
 		block.uncles[i] = CopyHeader(body.Uncles[i])

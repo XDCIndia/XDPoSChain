@@ -35,6 +35,7 @@ func (h Header) MarshalJSON() ([]byte, error) {
 		Validator   hexutil.Bytes  `json:"validator"        gencodec:"required"`
 		Penalties   hexutil.Bytes  `json:"penalties"        gencodec:"required"`
 		BaseFee     *hexutil.Big   `json:"baseFeePerGas" rlp:"optional"`
+		EpochProof  *common.Hash   `json:"epochProofHash,omitempty"`
 		Hash        common.Hash    `json:"hash"`
 	}
 	var enc Header
@@ -57,6 +58,7 @@ func (h Header) MarshalJSON() ([]byte, error) {
 	enc.Validator = h.Validator
 	enc.Penalties = h.Penalties
 	enc.BaseFee = (*hexutil.Big)(h.BaseFee)
+	enc.EpochProof, _ = h.EpochProofHash()
 	enc.Hash = h.Hash()
 	return json.Marshal(&enc)
 }
@@ -83,6 +85,7 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		Validator   *hexutil.Bytes  `json:"validator"        gencodec:"required"`
 		Penalties   *hexutil.Bytes  `json:"penalties"        gencodec:"required"`
 		BaseFee     *hexutil.Big    `json:"baseFeePerGas" rlp:"optional"`
+		EpochProof  *common.Hash    `json:"epochProofHash"`
 	}
 	var dec Header
 	if err := json.Unmarshal(input, &dec); err != nil {
@@ -163,5 +166,6 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 	if dec.BaseFee != nil {
 		h.BaseFee = (*big.Int)(dec.BaseFee)
 	}
+	h.SetEpochProofHash(dec.EpochProof)
 	return nil
 }

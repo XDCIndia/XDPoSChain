@@ -1,0 +1,328 @@
+{
+ "source": "xOneRS c4b39fafd: xone_primitives v2 (ExtraFieldsV3, encode_signer_bitmap), Header::decode_pq_v06, xone_consensus::verify::{encode,decode}_body_epoch_proof, xone_net::eth::decode_for_layout_pq_v06 (BlockBodies)",
+ "extra": [
+  {
+   "bitmap": "0xffffffffffffffffff0100000000",
+   "gap": 450,
+   "infoHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+   "infoNumber": 1000,
+   "infoRound": 41,
+   "input": "0x03f85c2af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "sample73",
+   "ok": true,
+   "reencode": "0x03f85c2af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "round": 42,
+   "signers": 73,
+   "sigsRoot": "0x25a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "bitmap": "0x0700000000000000000000000000",
+   "gap": 0,
+   "infoHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+   "infoNumber": 0,
+   "infoRound": 0,
+   "input": "0x03f85801f855e3a000000000000000000000000000000000000000000000000000000000000000008080808e0700000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000000",
+   "name": "slots012-zero",
+   "ok": true,
+   "reencode": "0x03f85801f855e3a000000000000000000000000000000000000000000000000000000000000000008080808e0700000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000000",
+   "round": 1,
+   "signers": 3,
+   "sigsRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "bitmap": "0xffffffffffffffffffffffffff0f",
+   "gap": 18446744073709551615,
+   "infoHash": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "infoNumber": 18446744073709551615,
+   "infoRound": 18446744073709551615,
+   "input": "0x03f87888fffffffffffffffff86df3a0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff88ffffffffffffffff88ffffffffffffffff88ffffffffffffffff8effffffffffffffffffffffffff0fa0eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "name": "slots-all-max",
+   "ok": true,
+   "reencode": "0x03f87888fffffffffffffffff86df3a0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff88ffffffffffffffff88ffffffffffffffff88ffffffffffffffff8effffffffffffffffffffffffff0fa0eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "round": 18446744073709551615,
+   "signers": 108,
+   "sigsRoot": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "extra data is empty",
+   "input": "0x",
+   "name": "empty",
+   "ok": false,
+   "v2Error": "extra data is empty"
+  },
+  {
+   "error": "invalid V3 extra fields: input too short",
+   "input": "0x03",
+   "name": "version-only",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "extra v3 field is too long: 513 bytes",
+   "input": "0x030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "name": "over-512",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "consensus version 2 is not 3",
+   "input": "0x02f85c2af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "version-2",
+   "ok": false,
+   "v2Error": "invalid V2 extra fields: unexpected string"
+  },
+  {
+   "error": "consensus version 4 is not 3",
+   "input": "0x04f85c2af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "version-4",
+   "ok": false,
+   "v2Error": "consensus version 4 is not 2"
+  },
+  {
+   "error": "1 trailing bytes after the V3 extra fields",
+   "input": "0x03f85c2af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a4200",
+   "name": "trailing",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "signer bitmap sets reserved bits above slot 107",
+   "input": "0x03f85c2af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000010a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "reserved-bit-0x10",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "signer bitmap sets reserved bits above slot 107",
+   "input": "0x03f85c2af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000080a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "reserved-bit-0x80",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "bitmap": "0xffffffffffffffffff0100000000",
+   "gap": 450,
+   "infoHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+   "infoNumber": 1000,
+   "infoRound": 41,
+   "input": "0x03f85c2af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "raw-canonical",
+   "ok": true,
+   "reencode": "0x03f85c2af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "round": 42,
+   "signers": 73,
+   "sigsRoot": "0x25a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "invalid V3 extra fields: leading zero",
+   "input": "0x03f85e82002af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "round-leading-zero",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "invalid V3 extra fields: non-canonical single byte",
+   "input": "0x03f85d812af859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "round-single-byte-prefixed",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "invalid V3 extra fields: leading zero",
+   "input": "0x03f85c00f859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "round-zero-byte",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "invalid V3 extra fields: leading zero",
+   "input": "0x03f85d2af85ae5a01111111111111111111111111111111111111111111111111111111111111111298203e8830001c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "gap-leading-zero",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "invalid V3 extra fields: unexpected length",
+   "input": "0x03f85b2af858e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28d00000000000000000000000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "bitmap-13-bytes",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "invalid V3 extra fields: unexpected length",
+   "input": "0x03f85d2af85ae5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28f000000000000000000000000000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "bitmap-15-bytes",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "invalid V3 extra fields: unexpected length",
+   "input": "0x03f85b2af858e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff01000000009f00000000000000000000000000000000000000000000000000000000000000",
+   "name": "root-31-bytes",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "invalid V3 extra fields: unexpected list",
+   "input": "0x03f85cc0f859e5a01111111111111111111111111111111111111111111111111111111111111111298203e88201c28effffffffffffffffff0100000000a025a66ba1481123cc839d15c4b4848fad5a75d12ba6cb33bb10e44aea5a0e1a42",
+   "name": "round-list",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  },
+  {
+   "error": "invalid V3 extra fields: unexpected string",
+   "input": "0x03c301c080",
+   "name": "v2-shape",
+   "ok": false,
+   "v2Error": "consensus version 3 is not 2"
+  }
+ ],
+ "bitmaps": [
+  {
+   "bitmap": "0x0000000000000000000000000000",
+   "slots": []
+  },
+  {
+   "bitmap": "0x0100000000000000000000000000",
+   "slots": [
+    0
+   ]
+  },
+  {
+   "bitmap": "0x0700000000000000000000000000",
+   "slots": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "bitmap": "0x8001000000000080010000000008",
+   "slots": [
+    7,
+    8,
+    63,
+    64,
+    107
+   ]
+  },
+  {
+   "bitmap": "0xffffffffffffffffffffffffff0f",
+   "slots": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71,
+    72,
+    73,
+    74,
+    75,
+    76,
+    77,
+    78,
+    79,
+    80,
+    81,
+    82,
+    83,
+    84,
+    85,
+    86,
+    87,
+    88,
+    89,
+    90,
+    91,
+    92,
+    93,
+    94,
+    95,
+    96,
+    97,
+    98,
+    99,
+    100,
+    101,
+    102,
+    103,
+    104,
+    105,
+    106,
+    107
+   ]
+  }
+ ],
+ "bitmap108Refused": true
+}

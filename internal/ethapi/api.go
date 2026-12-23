@@ -1343,6 +1343,9 @@ func RPCMarshalHeader(head *types.Header) map[string]interface{} {
 	if head.BaseFee != nil {
 		result["baseFeePerGas"] = (*hexutil.Big)(head.BaseFee)
 	}
+	if hash, err := head.EpochProofHash(); err == nil && hash != nil {
+		result["epochProofHash"] = hash
+	}
 
 	return result
 }

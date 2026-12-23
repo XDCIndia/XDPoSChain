@@ -88,6 +88,9 @@ type XDPoS_v2 struct {
 
 	ForensicsProcessor *Forensics
 
+	// sidecars is the v0.6 consensus sidecar store (SetSidecarSource).
+	sidecars atomic.Pointer[sidecarSourceBox]
+
 	votePoolCollectionTime time.Time
 }
 

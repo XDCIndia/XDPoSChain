@@ -9,6 +9,7 @@ import (
 
 	"github.com/XinFinOrg/XDPoSChain/common"
 	xdc_sort "github.com/XinFinOrg/XDPoSChain/common/sort"
+	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/log"
 	"github.com/XinFinOrg/XDPoSChain/rlp"
 )
@@ -93,6 +94,20 @@ func DecodeBytesExtraFields(b []byte, val interface{}) error {
 	switch b[0] {
 	case 2:
 		return rlp.DecodeBytes(b[1:], val)
+	case types.ExtraV3Version:
+		// WP v0.6 Extra v3: the round and the QC block info and gap, with no QC
+		// signatures (they travel in the consensus sidecar). The engine refuses
+		// Extra v3 before pqV06SidecarBlock.
+		v2, ok := val.(*types.ExtraFields_v2)
+		if !ok {
+			return fmt.Errorf("consensus version 3 does not decode into %T", val)
+		}
+		x, err := types.DecodeExtraV3(b)
+		if err != nil {
+			return err
+		}
+		*v2 = *x.ToV2(nil)
+		return nil
 	default:
 		return fmt.Errorf("consensus version %d is not defined, or this block is v1 block", b[0])
 	}

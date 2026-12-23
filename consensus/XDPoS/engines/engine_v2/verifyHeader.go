@@ -34,7 +34,18 @@ func (x *XDPoS_v2) verifyHeader(chain consensus.ChainReader, header *types.Heade
 		return utils.ErrUnknownBlock
 	}
 
-	if len(header.Validator) == 0 {
+	// WP v0.6: slot 9 from the row, Extra v3 only from it (x3 nil: an Extra v2 header).
+	x3, err := x.checkV06Layout(header)
+	if err != nil {
+		return err
+	}
+
+	if x3 != nil {
+		// The 32-byte seal hash is checked by checkV06Layout; the seal is in the sidecar.
+		if x.profileActive(header.Number.Uint64()) {
+			return fmt.Errorf("block %v: v0.6 headers are not defined on a profile chain", header.Number)
+		}
+	} else if len(header.Validator) == 0 {
 		// This should never happen, if it does, then it means the peer is sending us invalid data.
 		return consensus.ErrNoValidatorSignatureV2
 	} else if x.profileActive(header.Number.Uint64()) {
@@ -69,7 +80,7 @@ func (x *XDPoS_v2) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	}
 
 	// Ensure gas limit is consistent with parent
-	err := misc.VerifyGaslimit(parent.GasLimit, header.GasLimit)
+	err = misc.VerifyGaslimit(parent.GasLimit, header.GasLimit)
 	if err != nil && parent.Number.Sign() != 0 { // skip genesis block
 		return err
 	}
@@ -90,6 +101,20 @@ func (x *XDPoS_v2) verifyHeader(chain consensus.ChainReader, header *types.Heade
 		return utils.ErrInvalidQuorumCert
 	}
 
+	// A v0.6 header: the QC signatures and the seal come from the sidecar. sealed is the
+	// header in the form it was sealed in; nil for a block outside the sidecar retention
+	// window, whose signatures are not checked (full sync from genesis past pruned epochs).
+	sealed := header
+	if x3 != nil {
+		var qc *types.QuorumCert
+		if sealed, qc, err = x.v06Expand(header, x3); err != nil {
+			return err
+		}
+		if sealed != nil {
+			quorumCert = qc
+		}
+	}
+
 	minePeriod := uint64(x.config.V2.Config(uint64(round)).MinePeriod)
 	if parent.Number.Uint64() >= x.config.V2.SwitchBlock.Uint64() && parent.Time+minePeriod > header.Time {
 		log.Warn("[verifyHeader] Fail to verify header due to invalid timestamp", "ParentTime", parent.Time, "MinePeriod", minePeriod, "HeaderTime", header.Time, "Hash", header.Hash().Hex())
@@ -100,10 +125,21 @@ func (x *XDPoS_v2) verifyHeader(chain consensus.ChainReader, header *types.Heade
 		return utils.ErrRoundInvalid
 	}
 
-	err = x.verifyQC(chain, quorumCert, parents, false)
-	if err != nil {
-		log.Warn("[verifyHeader] fail to verify QC", "QCNumber", quorumCert.ProposedBlockInfo.Number, "QCsigLength", len(quorumCert.Signatures))
-		return err
+	if sealed != nil {
+		err = x.verifyQC(chain, quorumCert, parents, false)
+		if err != nil {
+			log.Warn("[verifyHeader] fail to verify QC", "QCNumber", quorumCert.ProposedBlockInfo.Number, "QCsigLength", len(quorumCert.Signatures))
+			return err
+		}
+	}
+	if x3 != nil && sealed != nil {
+		info, err := x.getEpochSwitchInfo(chain, parents, quorumCert.ProposedBlockInfo.Hash)
+		if err != nil {
+			return err
+		}
+		if err := checkV06Slots(x3, len(info.Masternodes)); err != nil {
+			return fmt.Errorf("block %v: %w", header.Number, err)
+		}
 	}
 	// Nonces must be 0x00..0 or 0xff..f, zeroes enforced on checkpoints
 	if !bytes.Equal(header.Nonce[:], utils.NonceAuthVote) && !bytes.Equal(header.Nonce[:], utils.NonceDropVote) {
@@ -201,8 +237,12 @@ func (x *XDPoS_v2) verifyHeader(chain consensus.ChainReader, header *types.Heade
 			verified = slices.Contains(masterNodes, validatorAddress)
 			x.signatures.Add(header.Hash(), validatorAddress)
 		}
+	} else if sealed == nil {
+		// pruned historical v0.6 block: no seal to check, the coinbase must be a masternode
+		validatorAddress = header.Coinbase
+		verified = slices.Contains(masterNodes, validatorAddress)
 	} else {
-		sealDigest, sealSig, serr := x.sealSignature(header)
+		sealDigest, sealSig, serr := x.sealSignature(sealed)
 		if serr != nil {
 			log.Error("[verifyHeader] sealSignature error", "BlockNumber", header.Number, "Hash", header.Hash().Hex(), "err", serr)
 			return serr
@@ -236,7 +276,7 @@ func (x *XDPoS_v2) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	// level a header was checked at, and every caller that consults it treats a hit as a
 	// pass. Remembering a reduced check would therefore let a later full verification of the
 	// same header answer nil without ever running its checks.
-	if fullVerify {
+	if fullVerify && sealed != nil {
 		x.verifiedHeaders.Add(header.Hash(), struct{}{})
 	}
 	return nil
