@@ -68,6 +68,12 @@ func hybridCertSigners(kind string, sigs []types.Signature, legacy common.Hash, 
 }
 
 func hybridCertSignersAlg(kind string, sigs []types.Signature, legacy common.Hash, msg []byte, keys map[common.Address][]byte, alg uint16, item, byteCap int) ([]types.Signature, []common.Address, error) {
+	return pqCertSigners(kind, sigs, legacy, msg, keys, alg, item, byteCap, false)
+}
+
+// pqCertSigners is hybridCertSignersAlg with the Stage 4 rule of pqSigner
+// when pure.
+func pqCertSigners(kind string, sigs []types.Signature, legacy common.Hash, msg []byte, keys map[common.Address][]byte, alg uint16, item, byteCap int, pure bool) ([]types.Signature, []common.Address, error) {
 	total := 0
 	for _, s := range sigs {
 		total += len(s)
@@ -85,7 +91,7 @@ func hybridCertSignersAlg(kind string, sigs []types.Signature, legacy common.Has
 			continue
 		}
 		seen[string(s)] = struct{}{}
-		who, err := hybridSignerAlg(kind, s, legacy, msg, keys, alg, item)
+		who, err := pqSigner(kind, s, legacy, msg, keys, alg, item, pure)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -122,7 +128,7 @@ func (x *XDPoS_v2) verifyRoleSignature(chain consensus.ChainReader, role, gap ui
 		return false, common.Address{}, err
 	}
 	spec := x.roleSpec(gap)
-	who, err := hybridSignerAlg(pqRoleNames[role], sig, digest, msg(), keys, spec.alg, spec.total)
+	who, err := pqSigner(pqRoleNames[role], sig, digest, msg(), keys, spec.alg, spec.total, x.pqPureGap(gap))
 	if err != nil {
 		return false, who, err
 	}
@@ -166,7 +172,7 @@ func (x *XDPoS_v2) verifyPoolSignatures(chain consensus.ChainReader, role, gap u
 	var errs []error
 	for i, sig := range sigs {
 		spec := x.roleSpec(gap)
-		one, who, herr := hybridCertSignersAlg(pqRoleNames[role], []types.Signature{sig}, digest, msg, keys, spec.alg, spec.total, spec.certCap)
+		one, who, herr := pqCertSigners(pqRoleNames[role], []types.Signature{sig}, digest, msg, keys, spec.alg, spec.total, spec.certCap, x.pqPureGap(gap))
 		if herr != nil {
 			errs = append(errs, fmt.Errorf("verify sig %d: %w", i, herr))
 			continue
@@ -188,19 +194,27 @@ func (x *XDPoS_v2) verifyPoolSignatures(chain consensus.ChainReader, role, gap u
 }
 
 // hybridQCSigners checks the signatures of qc in a hybrid epoch.
-// On header import keys are nil (VerifyPQSeal checks the ML-DSA halves);
-// a QC from a peer (fromPeer) needs the Vote keys.
+// Before Stage 4, on header import keys are nil (VerifyPQSeal checks the
+// ML-DSA halves); a QC from a peer (fromPeer) needs the Vote keys.
 func (x *XDPoS_v2) hybridQCSigners(chain consensus.ChainReader, qc *types.QuorumCert, gap, index uint64, masternodes []common.Address, fromPeer bool) ([]types.Signature, error) {
+	// A Stage 4 signature names its signer by its PQ half alone, so it needs
+	// the keys on header import too. Headers imported ahead of the gap block
+	// state get the length and uniqueness checks only; VerifyPQSeal checks
+	// the full QC when the block is imported.
+	pure := x.pqPureGap(qc.GapNumber)
+	spec := x.roleSpec(qc.GapNumber)
 	var keys map[common.Address][]byte
-	if fromPeer {
+	if fromPeer || pure {
 		var err error
 		if keys, err = x.pqKeysAt(chain, gap, index, pqRoleVote); err != nil {
-			return nil, err
+			if fromPeer {
+				return nil, err
+			}
+			return pqPureShape(qc.Signatures, spec.total, spec.certCap)
 		}
 	}
 	digest := types.VoteSigHash(&types.VoteForSign{ProposedBlockInfo: qc.ProposedBlockInfo, GapNumber: qc.GapNumber})
-	spec := x.roleSpec(qc.GapNumber)
-	sigs, signers, err := hybridCertSignersAlg("vote", qc.Signatures, digest, x.voteMessage(qc.ProposedBlockInfo, qc.GapNumber), keys, spec.alg, spec.total, spec.certCap)
+	sigs, signers, err := pqCertSigners("vote", qc.Signatures, digest, x.voteMessage(qc.ProposedBlockInfo, qc.GapNumber), keys, spec.alg, spec.total, spec.certCap, pure)
 	if err != nil {
 		return nil, err
 	}

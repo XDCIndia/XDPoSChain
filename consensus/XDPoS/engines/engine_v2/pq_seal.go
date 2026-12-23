@@ -270,9 +270,16 @@ type pqSealKeyEntry struct {
 	Key  []byte // empty: revoked or unknown algorithm
 }
 
-// readPQRoleKeys reads the keys of role of candidates in registry epoch index.
+// readPQRoleKeys reads the keys of role of candidates in registry epoch index
+// from the role-key registry in statedb.
 func readPQRoleKeys(statedb *state.StateDB, candidates []common.Address, role, index uint64, expectedAlg uint16) []pqSealKeyEntry {
 	sload := func(slot common.Hash) common.Hash { return statedb.GetState(pqRoleRegistry, slot) }
+	return readPQRoleKeysFrom(sload, candidates, role, index, expectedAlg)
+}
+
+// readPQRoleKeysFrom reads the keys of role of candidates in registry epoch
+// index from the role-key registry through sload.
+func readPQRoleKeysFrom(sload func(common.Hash) common.Hash, candidates []common.Address, role, index uint64, expectedAlg uint16) []pqSealKeyEntry {
 	var out []pqSealKeyEntry
 	for _, c := range candidates {
 		st, alg, key := pqActiveKey(sload, c, role, index)
@@ -301,7 +308,7 @@ func (x *XDPoS_v2) StorePQSealKeys(header *types.Header, statedb *state.StateDB)
 	}
 	candidates := statedb.GetCandidates()
 	for _, role := range []uint64{pqRoleSeal, pqRoleVote, pqRoleTimeout} {
-		entries, dbKey := readPQRoleKeys(statedb, candidates, role, index, x.hybridSpec().alg), pqRoleKeysKey(role, header.Hash())
+		entries, dbKey := x.roleKeyEntries(statedb.GetState, candidates, role, index), pqRoleKeysKey(role, header.Hash())
 		if role != pqRoleSeal && x.pqBackupIndex(index) {
 			entries, dbKey = readPQBackupKeys(statedb, candidates, index), pqBackupKeysKey(role, header.Hash())
 		}
@@ -341,7 +348,7 @@ func (x *XDPoS_v2) pqRoleKeys(chain consensus.ChainReader, gapHeader *types.Head
 		if backup {
 			entries = readPQBackupKeys(statedb, statedb.GetCandidates(), index)
 		} else {
-			entries = readPQRoleKeys(statedb, statedb.GetCandidates(), role, index, x.hybridSpec().alg)
+			entries = x.roleKeyEntries(statedb.GetState, statedb.GetCandidates(), role, index)
 		}
 	}
 	keys := make(map[common.Address][]byte, len(entries))
@@ -387,7 +394,7 @@ func (x *XDPoS_v2) VerifyPQSeal(chain consensus.ChainReader, header *types.Heade
 		return fmt.Errorf("PQ seal check of block %d: %v", header.Number, err)
 	}
 	spec := x.hybridSpec()
-	who, err := hybridSignerAlg("seal", header.Validator, sigHash(header), x.sealMessage(header), keys, spec.alg, spec.total)
+	who, err := pqSigner("seal", header.Validator, sigHash(header), x.sealMessage(header), keys, spec.alg, spec.total, x.pqPureSeal(header.Number))
 	if err != nil {
 		return fmt.Errorf("block %d: %v", header.Number, err)
 	}
