@@ -325,8 +325,9 @@ type GasDimensions struct {
 }
 
 // Add records one transaction: peakGas is its gas before refunds (MaxUsedGas),
-// stateGas the part of it spent on the state dimension. This is GP5's settleGas:
-// txExecutionGas = gasBeforeRefund - txStateGas.
+// raised to floor + stateGas so that the execution part is never below the
+// calldata floor, and stateGas the part of it spent on the state dimension.
+// This is GP5's settleGas: txExecutionGas = max(gasBeforeRefund - txStateGas, floor).
 func (d *GasDimensions) Add(peakGas, stateGas uint64) {
 	d.state += stateGas
 	if peakGas >= stateGas {
@@ -600,7 +601,10 @@ func ApplyTransactionWithEVM(msg *Message, gp *GasPool, statedb *state.StateDB, 
 		statedb.PayFeeWithTRC21TxFail(msg.From, *to)
 	}
 
-	return MakeReceipt(evm, result, statedb, blockNumber, blockHash, tx, *usedGas, root), result.UsedGas, result.MaxUsedGas, result.StateGas, balanceFee != nil, nil
+	// GasDimensions takes peak - state as the execution part, which the
+	// calldata floor bounds from below: max(peak - state, floor) + state.
+	peakGas := max(result.MaxUsedGas, satAddU(result.FloorGas, result.StateGas))
+	return MakeReceipt(evm, result, statedb, blockNumber, blockHash, tx, *usedGas, root), result.UsedGas, peakGas, result.StateGas, balanceFee != nil, nil
 }
 
 // MakeReceipt generates the receipt object for a transaction given its execution result.

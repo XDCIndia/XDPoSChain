@@ -36,6 +36,7 @@ type ExecutionResult struct {
 	UsedGas    uint64 // Total used gas, refunded gas is deducted
 	MaxUsedGas uint64 // Maximum gas consumed during execution, excluding gas refunds.
 	StateGas   uint64 // Amsterdam EIP-8037: state gas charged (e.g. new account creation).
+	FloorGas   uint64 // EIP-7623/EIP-7976 calldata floor of the transaction, 0 before Prague.
 	Err        error  // Any error encountered during the execution(listed in core/vm/errors.go)
 	ReturnData []byte // Returned data from evm(function result or data supplied with revert opcode)
 }
@@ -774,6 +775,7 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 		UsedGas:    st.gasUsed(),
 		MaxUsedGas: peakGasUsed,
 		StateGas:   stateGasUsed,
+		FloorGas:   floorDataGas,
 		Err:        vmerr,
 		ReturnData: ret,
 	}, nil
