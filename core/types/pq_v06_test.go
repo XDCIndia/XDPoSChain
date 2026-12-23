@@ -408,3 +408,24 @@ func TestBodyMatchesHeader(t *testing.T) {
 		}
 	}
 }
+
+// A v0.6 header with no transactions and no uncles still has a body when its
+// slot 9 commits to an epoch proof (public 5051 block 16200 and later).
+func TestEmptyBodyEpochProof(t *testing.T) {
+	ph, zero := common.HexToHash("0xafc0b4ac"), common.Hash{}
+	for _, c := range []struct {
+		name  string
+		hash  *common.Hash
+		empty bool
+	}{
+		{"no tail", nil, true},
+		{"zero slot 9", &zero, true},
+		{"proof slot 9", &ph, false},
+	} {
+		h := &types.Header{TxHash: types.EmptyRootHash, UncleHash: types.EmptyUncleHash, BaseFee: common.Big1}
+		h.SetEpochProofHash(c.hash)
+		if got := h.EmptyBody(); got != c.empty {
+			t.Errorf("%s: EmptyBody %t, want %t", c.name, got, c.empty)
+		}
+	}
+}
