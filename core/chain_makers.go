@@ -51,6 +51,8 @@ type BlockGen struct {
 	txs      []*types.Transaction
 	receipts []*types.Receipt
 	uncles   []*types.Header
+	usedGas  uint64        // cumulative receipt gas
+	dims     GasDimensions // Amsterdam EIP-8037 gas dimensions, as the miner keeps them
 
 	config *params.ChainConfig
 	engine consensus.Engine
@@ -89,10 +91,15 @@ func (b *BlockGen) addTx(bc *BlockChain, vmConfig vm.Config, tx *types.Transacti
 	b.statedb.SetTxContext(tx.Hash(), len(b.txs))
 	blockContext := NewEVMBlockContext(b.header, bc, &b.header.Coinbase)
 	evm := vm.NewEVM(blockContext, b.statedb, nil, b.config, vmConfig)
-	receipt, gas, tokenFeeUsed, err := ApplyTransaction(feeCapacity, evm, b.gasPool, b.statedb, b.header, tx, &b.header.GasUsed)
+	receipt, gas, peakGas, stateGas, tokenFeeUsed, err := ApplyTransactionGas(feeCapacity, evm, b.gasPool, b.statedb, b.header, tx, &b.usedGas)
 	if err != nil {
 		panic(err)
 	}
+	// The header carries max(execution, state) from Amsterdam, as Process computes it.
+	if b.config.IsAmsterdam(b.header.Number) {
+		b.dims.Add(peakGas, stateGas)
+	}
+	b.header.GasUsed = b.dims.BlockGasUsed(b.usedGas)
 	b.txs = append(b.txs, tx)
 	b.receipts = append(b.receipts, receipt)
 	if tokenFeeUsed {

@@ -26,6 +26,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/core/tracing"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/core/vm"
+	"github.com/XinFinOrg/XDPoSChain/crypto"
 	"github.com/XinFinOrg/XDPoSChain/params"
 	"github.com/holiman/uint256"
 )
@@ -462,8 +463,15 @@ func (st *stateTransition) preCheck(rules params.Rules) error {
 	}
 	isOsaka := rules.IsOsaka
 	if !msg.SkipTransactionChecks {
-		// Verify tx gas limit does not exceed EIP-7825 cap.
-		if isOsaka && msg.GasLimit > params.MaxTxGas {
+		// Verify tx gas limit does not exceed EIP-7825 cap. From Amsterdam
+		// (EIP-8037) the gas above it is the state gas reservoir, up to 2^32-1.
+		// ponytail: one gas counter, so the EIP-7825 cap on the regular part of
+		// a limit above 2^24 is not enforced; split the counter if a block needs it.
+		if rules.IsAmsterdam {
+			if msg.GasLimit > params.MaxTxGasAmsterdam {
+				return fmt.Errorf("%w (cap: %d, tx: %d)", ErrGasLimitTooHigh, params.MaxTxGasAmsterdam, msg.GasLimit)
+			}
+		} else if isOsaka && msg.GasLimit > params.MaxTxGas {
 			return fmt.Errorf("%w (cap: %d, tx: %d)", ErrGasLimitTooHigh, params.MaxTxGas, msg.GasLimit)
 		}
 		// Make sure the sender is an EOA
@@ -636,7 +644,27 @@ func (st *stateTransition) execute(owner common.Address) (*ExecutionResult, erro
 		stateGasUsed uint64 // Amsterdam EIP-8037: state gas for new account creation
 	)
 	if contractCreation {
-		ret, _, st.gasRemaining, vmerr = st.evm.Create(msg.From, msg.Data, st.gasRemaining, value)
+		// Amsterdam (EIP-8037): a creation into an empty account pays the new
+		// account as state gas before the init code runs. A shortfall is an
+		// out-of-gas halt that still raises the sender nonce; a reverted
+		// creation gets the charge back, a halted one keeps it consumed.
+		createState := uint64(0)
+		if rules.IsAmsterdam && st.state.Empty(crypto.CreateAddress(msg.From, st.state.GetNonce(msg.From))) {
+			createState = params.AccountCreationSize * params.CostPerStateByte
+		}
+		if st.gasRemaining < createState {
+			st.gasRemaining = 0
+			vmerr = vm.ErrOutOfGas
+			st.state.SetNonce(msg.From, st.state.GetNonce(msg.From)+1, tracing.NonceChangeContractCreator)
+		} else {
+			st.gasRemaining -= createState
+			ret, _, st.gasRemaining, vmerr = st.evm.Create(msg.From, msg.Data, st.gasRemaining, value)
+			if vmerr == nil {
+				stateGasUsed = createState
+			} else if vmerr == vm.ErrExecutionReverted {
+				st.gasRemaining += createState
+			}
+		}
 	} else {
 		// Amsterdam (EIP-8037): charge state gas for new account creation via value
 		// transfer.  The state trie grows by AccountCreationSize bytes, priced at

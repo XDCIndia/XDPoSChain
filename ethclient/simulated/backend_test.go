@@ -58,10 +58,14 @@ const deployedCode = `60806040526004361061003b576000357c010000000000000000000000
 
 var expectedReturn = []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 104, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 
+// simTestBalance funds the test account; from Amsterdam a deployment also
+// pays EIP-8037 state gas for the new account and every code byte.
+var simTestBalance = big.NewInt(params.Ether)
+
 func simTestBackend(testAddr common.Address) *Backend {
 	return New(
 		types.GenesisAlloc{
-			testAddr: {Balance: big.NewInt(10000000000000000)},
+			testAddr: {Balance: simTestBalance},
 		}, 10000000,
 	)
 }
@@ -159,7 +163,7 @@ func TestNewSimulatedBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bal.Cmp(big.NewInt(10000000000000000)) != 0 {
+	if bal.Cmp(simTestBalance) != 0 {
 		t.Fatalf("unexpected balance %v", bal)
 	}
 }
@@ -230,7 +234,7 @@ func TestBalanceAt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bal.Cmp(big.NewInt(10000000000000000)) != 0 {
+	if bal.Cmp(simTestBalance) != 0 {
 		t.Fatalf("unexpected balance %v", bal)
 	}
 }

@@ -195,9 +195,10 @@ func TestAmsterdamBlockGasCalldataFloor(t *testing.T) {
 	defer blockchain.Stop()
 
 	// init code: three new storage slots (SSTORE 1 at 0, 1 and 2), STOP, then
-	// 5000 bytes never executed.
+	// 8000 bytes never executed, so that the floor (537024) stays above the
+	// state gas of the slots and the new account (477360).
 	head := []byte{0x60, 0x01, 0x60, 0x00, 0x55, 0x60, 0x01, 0x60, 0x01, 0x55, 0x60, 0x01, 0x60, 0x02, 0x55, 0x00}
-	code := append(head, make([]byte, 5000)...)
+	code := append(head, make([]byte, 8000)...)
 	for i := len(head); i < len(code); i++ {
 		code[i] = 0xff
 	}
@@ -227,5 +228,94 @@ func TestAmsterdamBlockGasCalldataFloor(t *testing.T) {
 	}
 	if full != floor || noVal != floor {
 		t.Fatalf("block gas used %d (Process) and %d (ProcessBlockNoValidator), want the calldata floor %d", full, noVal, floor)
+	}
+}
+
+// TestAmsterdamContractCreationStateGas checks the EIP-8037 gas of a creation
+// transaction: the new account (120 state bytes) and the code deposit (one
+// state byte per code byte plus 6 execution gas per word, without the legacy
+// 200 gas per byte). Block 6692 of QNet 5051 deploys 1433 bytes and its header
+// carries (120 + 1433) x 1530 = 2376090; a client without these charges
+// computes 333545 and refuses the block. A reverted creation gets the account
+// charge back.
+func TestAmsterdamContractCreationStateGas(t *testing.T) {
+	t.Parallel()
+
+	const codeLen = 1433
+	// init code: PUSH2 codeLen DUP1 PUSH1 12 PUSH1 0 CODECOPY PUSH1 0 RETURN,
+	// then the runtime code (JUMPDEST bytes).
+	deploy := []byte{0x61, codeLen >> 8, codeLen & 0xff, 0x80, 0x60, 0x0c, 0x60, 0x00, 0x39, 0x60, 0x00, 0xf3}
+	for i := 0; i < codeLen; i++ {
+		deploy = append(deploy, 0x5b)
+	}
+	stateGas := (params.AccountCreationSize + codeLen) * params.CostPerStateByte
+	// intrinsic 24000 + calldata (1443 x 16 + 2 x 4) + 46 init code words x 2,
+	// init code 291 (pushes 15, CODECOPY 3 + 45 x 3 + memory 138), deposit 6 x 45.
+	regular := uint64(24000 + 1443*16 + 2*4 + 46*2 + 291 + 6*45)
+
+	for _, tc := range []struct {
+		name      string
+		code      []byte
+		blockGas  uint64
+		receipt   uint64
+		deployed  int
+		succeeded bool
+	}{
+		{"deploy 1433 bytes", deploy, stateGas, regular + stateGas, codeLen, true},
+		// PUSH1 0 PUSH1 0 REVERT: the account charge is refunded, the receipt
+		// is the calldata floor 24000 + 5 x 64.
+		{"reverted creation", []byte{0x60, 0x00, 0x60, 0x00, 0xfd}, 24000 + 5*64, 24000 + 5*64, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := params.TestChainConfig.Clone()
+			setXinFinForksToFuture(config, big.NewInt(0))
+			config.PragueBlock = big.NewInt(0)
+			config.OsakaBlock = big.NewInt(0)
+			config.AmsterdamBlock = big.NewInt(0)
+
+			key, _ := crypto.HexToECDSA("b71c71a67e1177ad4e901695e1b4b9ee17ae16c6668d313eac2f96dbcda3f291")
+			sender := crypto.PubkeyToAddress(key.PublicKey)
+			gspec := &Genesis{
+				Config:   config,
+				GasLimit: 60_000_000,
+				Alloc:    types.GenesisAlloc{sender: {Balance: new(big.Int).Mul(big.NewInt(1e18), big.NewInt(1e6))}},
+			}
+			blockchain, err := NewBlockChain(rawdb.NewMemoryDatabase(), nil, gspec, noopConsensusEngine{}, vm.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer blockchain.Stop()
+
+			tx, err := types.SignTx(types.NewContractCreation(0, new(big.Int), 3_000_000, big.NewInt(1e11), tc.code), types.LatestSigner(config), key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			block := GenerateBadBlock(t, gspec.ToBlock(), noopConsensusEngine{}, types.Transactions{tx}, config)
+			processor := NewStateProcessor(config, blockchain, noopConsensusEngine{})
+
+			state1, _ := blockchain.State()
+			receipts, _, full, err := processor.Process(block, state1, nil, vm.Config{}, map[common.Address]*big.Int{})
+			if err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			state2, _ := blockchain.State()
+			_, _, noVal, err := processor.ProcessBlockNoValidator(&CalculatedBlock{block: block}, state2, nil, vm.Config{}, map[common.Address]*big.Int{})
+			if err != nil {
+				t.Fatalf("ProcessBlockNoValidator: %v", err)
+			}
+			if full != tc.blockGas || noVal != tc.blockGas {
+				t.Fatalf("block gas used %d (Process) and %d (ProcessBlockNoValidator), want %d", full, noVal, tc.blockGas)
+			}
+			r := receipts[0]
+			if r.GasUsed != tc.receipt {
+				t.Fatalf("receipt gas used %d, want %d", r.GasUsed, tc.receipt)
+			}
+			if (r.Status == types.ReceiptStatusSuccessful) != tc.succeeded {
+				t.Fatalf("receipt status %d, want success %v", r.Status, tc.succeeded)
+			}
+			if got := len(state1.GetCode(crypto.CreateAddress(sender, 0))); got != tc.deployed {
+				t.Fatalf("deployed code is %d bytes, want %d", got, tc.deployed)
+			}
+		})
 	}
 }
