@@ -120,6 +120,11 @@ type peer struct {
 	knownVote     mapset.Set[common.Hash] // Set of BFT Vote known to be known by this peer
 	knownTimeout  mapset.Set[common.Hash] // Set of BFT timeout known to be known by this peer
 	knownSyncInfo mapset.Set[common.Hash] // Set of BFT Sync Info known to be known by this peer
+
+	// eth/110 and eth/111 request ids: reqID answers the request being handled, nextReqID
+	// numbers our own requests.
+	reqID     uint64
+	nextReqID atomic.Uint64
 }
 
 func newPeer(version int, p *p2p.Peer, rw p2p.MsgReadWriter, getPooledTx func(hash common.Hash) *types.Transaction) *peer {
@@ -480,6 +485,9 @@ func (p *peer) SendOrderTransactions(txs types.OrderTransactions) error {
 	for _, tx := range txs {
 		p.knownOrderTxs.Add(tx.Hash())
 	}
+	if p.pqWire() {
+		return nil // 0x08 is NewPooledTransactionHashes on the post-quantum eth layout
+	}
 	return p2p.Send(p.rw, OrderTxMsg, txs)
 }
 
@@ -492,6 +500,9 @@ func (p *peer) SendLendingTransactions(txs types.LendingTransactions) error {
 
 	for _, tx := range txs {
 		p.knownLendingTxs.Add(tx.Hash())
+	}
+	if p.pqWire() {
+		return nil // 0x09 is GetPooledTransactions on the post-quantum eth layout
 	}
 	return p2p.Send(p.rw, LendingTxMsg, txs)
 }
@@ -626,30 +637,30 @@ func (p *peer) AsyncSendNewBlock(block *types.Block, td *big.Int) {
 
 // SendBlockHeaders sends a batch of block headers to the remote peer.
 func (p *peer) SendBlockHeaders(headers []*types.Header) error {
-	return p2p.Send(p.rw, BlockHeadersMsg, headers)
+	return p.sendReq(BlockHeadersMsg, headers)
 }
 
 // SendBlockBodies sends a batch of block contents to the remote peer.
 func (p *peer) SendBlockBodies(bodies []*blockBody) error {
-	return p2p.Send(p.rw, BlockBodiesMsg, blockBodiesData(bodies))
+	return p.sendReq(BlockBodiesMsg, blockBodiesData(bodies))
 }
 
 // SendBlockBodiesRLP sends a batch of block contents to the remote peer from
 // an already RLP encoded format.
 func (p *peer) SendBlockBodiesRLP(bodies []rlp.RawValue) error {
-	return p2p.Send(p.rw, BlockBodiesMsg, bodies)
+	return p.sendReq(BlockBodiesMsg, bodies)
 }
 
 // SendNodeDataRLP sends a batch of arbitrary internal data, corresponding to the
 // hashes requested.
 func (p *peer) SendNodeData(data [][]byte) error {
-	return p2p.Send(p.rw, NodeDataMsg, data)
+	return p.sendReq(NodeDataMsg, data)
 }
 
 // SendReceiptsRLP sends a batch of transaction receipts, corresponding to the
 // ones requested from an already RLP encoded format.
 func (p *peer) SendReceiptsRLP(receipts []rlp.RawValue) error {
-	return p2p.Send(p.rw, ReceiptsMsg, receipts)
+	return p.sendReq(ReceiptsMsg, receipts)
 }
 
 func (p *peer) SendVote(vote *types.Vote) error {
@@ -699,41 +710,41 @@ func (p *peer) AsyncSendSyncInfo() {
 // single header. It is used solely by the fetcher.
 func (p *peer) RequestOneHeader(hash common.Hash) error {
 	p.Log().Debug("Fetching single header", "hash", hash)
-	return p2p.Send(p.rw, GetBlockHeadersMsg, &getBlockHeadersData{Origin: hashOrNumber{Hash: hash}, Amount: uint64(1), Skip: uint64(0), Reverse: false})
+	return p.sendReq(GetBlockHeadersMsg, &getBlockHeadersData{Origin: hashOrNumber{Hash: hash}, Amount: uint64(1), Skip: uint64(0), Reverse: false})
 }
 
 // RequestHeadersByHash fetches a batch of blocks' headers corresponding to the
 // specified header query, based on the hash of an origin block.
 func (p *peer) RequestHeadersByHash(origin common.Hash, amount int, skip int, reverse bool) error {
 	p.Log().Debug("Fetching batch of headers", "count", amount, "fromhash", origin, "skip", skip, "reverse", reverse)
-	return p2p.Send(p.rw, GetBlockHeadersMsg, &getBlockHeadersData{Origin: hashOrNumber{Hash: origin}, Amount: uint64(amount), Skip: uint64(skip), Reverse: reverse})
+	return p.sendReq(GetBlockHeadersMsg, &getBlockHeadersData{Origin: hashOrNumber{Hash: origin}, Amount: uint64(amount), Skip: uint64(skip), Reverse: reverse})
 }
 
 // RequestHeadersByNumber fetches a batch of blocks' headers corresponding to the
 // specified header query, based on the number of an origin block.
 func (p *peer) RequestHeadersByNumber(origin uint64, amount int, skip int, reverse bool) error {
 	p.Log().Debug("Fetching batch of headers", "count", amount, "fromnum", origin, "skip", skip, "reverse", reverse)
-	return p2p.Send(p.rw, GetBlockHeadersMsg, &getBlockHeadersData{Origin: hashOrNumber{Number: origin}, Amount: uint64(amount), Skip: uint64(skip), Reverse: reverse})
+	return p.sendReq(GetBlockHeadersMsg, &getBlockHeadersData{Origin: hashOrNumber{Number: origin}, Amount: uint64(amount), Skip: uint64(skip), Reverse: reverse})
 }
 
 // RequestBodies fetches a batch of blocks' bodies corresponding to the hashes
 // specified.
 func (p *peer) RequestBodies(hashes []common.Hash) error {
 	p.Log().Debug("Fetching batch of block bodies", "count", len(hashes))
-	return p2p.Send(p.rw, GetBlockBodiesMsg, hashes)
+	return p.sendReq(GetBlockBodiesMsg, hashes)
 }
 
 // RequestNodeData fetches a batch of arbitrary data from a node's known state
 // data, corresponding to the specified hashes.
 func (p *peer) RequestNodeData(hashes []common.Hash) error {
 	p.Log().Debug("Fetching batch of state data", "count", len(hashes))
-	return p2p.Send(p.rw, GetNodeDataMsg, hashes)
+	return p.sendReq(GetNodeDataMsg, hashes)
 }
 
 // RequestReceipts fetches a batch of transaction receipts from a remote node.
 func (p *peer) RequestReceipts(hashes []common.Hash) error {
 	p.Log().Debug("Fetching batch of receipts", "count", len(hashes))
-	return p2p.Send(p.rw, GetReceiptsMsg, hashes)
+	return p.sendReq(GetReceiptsMsg, hashes)
 }
 
 // RequestTxs fetches a batch of transactions from a remote node.
@@ -763,7 +774,7 @@ func (p *peer) Handshake(network uint64, td *big.Int, head common.Hash, genesis 
 				Genesis:         genesis,
 				ForkID:          forkID,
 			})
-		case xdc100:
+		case xdc100, xdc110, xdc111:
 			errc <- p2p.Send(p.rw, StatusMsg, &statusData100{
 				ProtocolVersion: uint32(p.version),
 				NetworkId:       network,
@@ -779,7 +790,7 @@ func (p *peer) Handshake(network uint64, td *big.Int, head common.Hash, genesis 
 		switch p.version {
 		case xdc165, xdc164:
 			errc <- p.readStatus(network, &status, genesis, forkFilter)
-		case xdc100:
+		case xdc100, xdc110, xdc111:
 			errc <- p.readStatus100(network, &status100, genesis)
 		default:
 			errc <- errResp(ErrProtocolVersionMismatch, "unsupported eth protocol version: %d", p.version)
@@ -800,7 +811,7 @@ func (p *peer) Handshake(network uint64, td *big.Int, head common.Hash, genesis 
 	switch p.version {
 	case xdc165, xdc164:
 		p.td, p.head = status.TD, status.Head
-	case xdc100:
+	case xdc100, xdc110, xdc111:
 		p.td, p.head = status100.TD, status100.CurrentBlock
 	default:
 		return errResp(ErrProtocolVersionMismatch, "unsupported eth protocol version: %d", p.version)

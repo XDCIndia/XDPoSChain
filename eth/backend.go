@@ -38,6 +38,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/consensus"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/engines/engine_v2"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/pqsidecar"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/utils"
 	"github.com/XinFinOrg/XDPoSChain/consensus/ethash"
 	"github.com/XinFinOrg/XDPoSChain/contracts"
@@ -185,7 +186,7 @@ func New(stack *node.Node, config *ethconfig.Config, XDCXServ *XDCx.XDCX, lendin
 	if bcVersion != nil {
 		dbVer = fmt.Sprintf("%d", *bcVersion)
 	}
-	log.Info("Initialising Ethereum protocol", "versions", ProtocolVersions, "network", networkID, "dbversion", dbVer)
+	log.Info("Initialising Ethereum protocol", "versions", protocolVersionsFor(chainConfig), "network", networkID, "dbversion", dbVer)
 
 	// Create BlockChain object.
 	if !config.SkipBcVersionCheck {
@@ -337,6 +338,19 @@ func New(stack *node.Node, config *ethconfig.Config, XDCXServ *XDCx.XDCX, lendin
 
 	if eth.protocolManager, err = NewProtocolManagerEx(eth.blockchain.Config(), config.SyncMode, networkID, eth.eventMux, eth.txPool, eth.orderPool, eth.lendingPool, eth.engine, eth.blockchain, chainDb); err != nil {
 		return nil, err
+	}
+	// Post-quantum WP v0.6: the consensus sidecar store, shared by the engine and the wire.
+	if cfg := eth.blockchain.Config(); cfg.PQV06SidecarBlock != nil && cfg.XDPoS != nil {
+		if x, ok := eth.engine.(*XDPoS.XDPoS); ok {
+			src := &pqsidecar.Source{
+				Store:    pqsidecar.NewStore(pqsidecar.StoreOptions{DB: chainDb}),
+				EpochLen: cfg.XDPoS.Epoch,
+				Highest:  eth.protocolManager.highestKnown,
+			}
+			x.EngineV2.SetSidecarSource(src)
+			eth.protocolManager.setupSidecars(src)
+			log.Info("Post-quantum v0.6 sidecars enabled", "pqV06SidecarBlock", cfg.PQV06SidecarBlock, "versions", pqV06ProtocolVersions)
+		}
 	}
 	// Set fast sync pivot block if configured
 	if config.FastSyncPivotNumber != 0 {
@@ -673,22 +687,25 @@ func (e *Ethereum) StopStaking() {
 func (e *Ethereum) IsStaking() bool     { return e.miner.Mining() }
 func (e *Ethereum) Miner() *miner.Miner { return e.miner }
 
-func (e *Ethereum) AccountManager() *accounts.Manager  { return e.accountManager }
-func (e *Ethereum) BlockChain() *core.BlockChain       { return e.blockchain }
-func (e *Ethereum) TxPool() *txpool.TxPool             { return e.txPool }
-func (e *Ethereum) EventMux() *event.TypeMux           { return e.eventMux }
-func (e *Ethereum) Engine() consensus.Engine           { return e.engine }
-func (e *Ethereum) ChainDb() ethdb.Database            { return e.chainDb }
-func (e *Ethereum) IsListening() bool                  { return true } // Always listening
-func (e *Ethereum) EthVersion() int                    { return int(ProtocolVersions[0]) }
+func (e *Ethereum) AccountManager() *accounts.Manager { return e.accountManager }
+func (e *Ethereum) BlockChain() *core.BlockChain      { return e.blockchain }
+func (e *Ethereum) TxPool() *txpool.TxPool            { return e.txPool }
+func (e *Ethereum) EventMux() *event.TypeMux          { return e.eventMux }
+func (e *Ethereum) Engine() consensus.Engine          { return e.engine }
+func (e *Ethereum) ChainDb() ethdb.Database           { return e.chainDb }
+func (e *Ethereum) IsListening() bool                 { return true } // Always listening
+func (e *Ethereum) EthVersion() int {
+	return int(protocolVersionsFor(e.blockchain.Config())[0])
+}
 func (e *Ethereum) NetVersion() uint64                 { return e.networkId }
 func (e *Ethereum) Downloader() *downloader.Downloader { return e.protocolManager.downloader }
 func (e *Ethereum) BloomIndexer() *core.ChainIndexer   { return e.bloomIndexer }
 
 // Protocols returns all the currently configured
 func (e *Ethereum) Protocols() []p2p.Protocol {
-	protos := make([]p2p.Protocol, len(ProtocolVersions))
-	for i, vsn := range ProtocolVersions {
+	versions := protocolVersionsFor(e.blockchain.Config())
+	protos := make([]p2p.Protocol, len(versions))
+	for i, vsn := range versions {
 		protos[i] = e.protocolManager.makeProtocol(vsn)
 		protos[i].Attributes = []enr.Entry{e.currentEthEntry()}
 	}

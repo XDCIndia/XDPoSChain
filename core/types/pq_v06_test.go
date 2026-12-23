@@ -389,3 +389,22 @@ func TestExtraV3Reference(t *testing.T) {
 		t.Fatalf("slot 108: %v", err)
 	}
 }
+
+// BodyMatchesHeader is the delivery check: the body tail is the one the header commits to.
+func TestBodyMatchesHeader(t *testing.T) {
+	item, _ := rlp.EncodeToBytes(&types.BodyEpochProof{Epoch: 3, Proof: []byte("p")})
+	p, _ := types.DecodeBodyEpochProof(item)
+	ph, zero := p.Hash(), common.Hash{}
+	tail := types.NewBodyEpochProofTail(item)
+	for _, c := range []struct {
+		slot9 *common.Hash
+		tail  []rlp.RawValue
+		ok    bool
+	}{{nil, nil, true}, {nil, tail, false}, {&zero, nil, true}, {&zero, tail, false}, {&ph, tail, true}, {&ph, nil, false}} {
+		h := &types.Header{BaseFee: common.Big1}
+		h.SetEpochProofHash(c.slot9)
+		if got := types.BodyMatchesHeader(h, c.tail); got != c.ok {
+			t.Errorf("slot9 %v tail %d: %v, want %v", c.slot9, len(c.tail), got, c.ok)
+		}
+	}
+}

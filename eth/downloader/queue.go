@@ -31,6 +31,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/log"
 	"github.com/XinFinOrg/XDPoSChain/metrics"
+	"github.com/XinFinOrg/XDPoSChain/rlp"
 	"github.com/XinFinOrg/XDPoSChain/trie"
 )
 
@@ -68,6 +69,7 @@ type fetchResult struct {
 	Uncles       []*types.Header
 	Transactions types.Transactions
 	Receipts     types.Receipts
+	V06Tail      []rlp.RawValue // the body epoch proof of a v0.6 block
 }
 
 func newFetchResult(header *types.Header, fastSync bool) *fetchResult {
@@ -88,6 +90,7 @@ func (f *fetchResult) body() types.Body {
 	return types.Body{
 		Transactions: f.Transactions,
 		Uncles:       f.Uncles,
+		V06Tail:      f.V06Tail,
 	}
 }
 
@@ -782,14 +785,25 @@ func (q *queue) DeliverHeaders(id string, headers []*types.Header, headerProcCh 
 // DeliverBodies injects a block body retrieval response into the results queue.
 // The method returns the number of blocks bodies accepted from the delivery and
 // also wakes any threads waiting for data delivery.
-func (q *queue) DeliverBodies(id string, txLists [][]*types.Transaction, uncleLists [][]*types.Header) (int, error) {
+// tails holds the v0.6 body tails (nil: none); a body whose tail is not the one its header
+// commits to is refused like a wrong transaction list.
+func (q *queue) DeliverBodies(id string, txLists [][]*types.Transaction, uncleLists [][]*types.Header, tails [][]rlp.RawValue) (int, error) {
 	q.lock.Lock()
 	defer q.lock.Unlock()
+	tail := func(index int) []rlp.RawValue {
+		if index < len(tails) {
+			return tails[index]
+		}
+		return nil
+	}
 	validate := func(index int, header *types.Header) error {
 		if types.DeriveSha(types.Transactions(txLists[index]), trie.NewStackTrie(nil)) != header.TxHash {
 			return errInvalidBody
 		}
 		if types.CalcUncleHash(uncleLists[index]) != header.UncleHash {
+			return errInvalidBody
+		}
+		if !types.BodyMatchesHeader(header, tail(index)) {
 			return errInvalidBody
 		}
 		return nil
@@ -798,6 +812,7 @@ func (q *queue) DeliverBodies(id string, txLists [][]*types.Transaction, uncleLi
 	reconstruct := func(index int, result *fetchResult) {
 		result.Transactions = txLists[index]
 		result.Uncles = uncleLists[index]
+		result.V06Tail = tail(index)
 		result.SetBodyDone()
 	}
 	return q.deliver(id, q.blockTaskPool, q.blockTaskQueue, q.blockPendPool,

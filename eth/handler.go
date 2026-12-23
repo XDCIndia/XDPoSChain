@@ -30,6 +30,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/common/lru"
 	"github.com/XinFinOrg/XDPoSChain/consensus"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/pqsidecar"
 	"github.com/XinFinOrg/XDPoSChain/consensus/misc"
 	"github.com/XinFinOrg/XDPoSChain/core"
 	"github.com/XinFinOrg/XDPoSChain/core/forkid"
@@ -82,9 +83,12 @@ type ProtocolManager struct {
 
 	downloader   *downloader.Downloader
 	blockFetcher *fetcher.BlockFetcher
-	txFetcher    *fetcher.TxFetcher
-	peers        *peerSet
-	bft          *bft.Bfter
+
+	sidecars  *pqsidecar.Source // post-quantum v0.6 sidecar store; nil before setupSidecars
+	held      *heldV06          // v0.6 blocks waiting for their sidecar
+	txFetcher *fetcher.TxFetcher
+	peers     *peerSet
+	bft       *bft.Bfter
 
 	eventMux      *event.TypeMux
 	txsCh         chan core.NewTxsEvent
@@ -347,6 +351,9 @@ func (pm *ProtocolManager) Start(maxPeers int) {
 
 	go pm.syncStatusLogger()
 	go pm.txsyncLoop64() // TODO(karalabe): Legacy initial tx echange, drop with eth/64.
+	if pm.sidecars != nil {
+		go pm.sidecarPruneLoop()
+	}
 }
 
 func (pm *ProtocolManager) Stop() {
@@ -470,6 +477,19 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 		return errResp(ErrMsgTooLarge, "%v > %v", msg.Size, protocolMaxMsgSize)
 	}
 	defer msg.Discard()
+
+	// eth/110 and eth/111: the post-quantum codes, then the request id of the request and
+	// response messages, which then decode as on xdc100.
+	if p.pqWire() {
+		if handled, err := pm.handleV06Msg(p, msg); handled {
+			return err
+		}
+		if isReqIDCode(msg.Code) {
+			if err := p.unwrapReqID(&msg); err != nil {
+				return err
+			}
+		}
+	}
 
 	// Handle the message depending on its contents
 	switch {
@@ -651,18 +671,20 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 		// Deliver them all to the downloader for queuing
 		trasactions := make([][]*types.Transaction, len(request))
 		uncles := make([][]*types.Header, len(request))
+		tails := make([][]rlp.RawValue, len(request))
 
 		for i, body := range request {
 			trasactions[i] = body.Transactions
 			uncles[i] = body.Uncles
+			tails[i] = body.V06Tail
 		}
 		// Filter out any explicitly requested bodies, deliver the rest to the downloader
 		filter := len(trasactions) > 0 || len(uncles) > 0
 		if filter {
-			trasactions, uncles = pm.blockFetcher.FilterBodies(p.id, trasactions, uncles, time.Now())
+			trasactions, uncles, tails = pm.blockFetcher.FilterBodiesV06(p.id, trasactions, uncles, tails, time.Now())
 		}
 		if len(trasactions) > 0 || len(uncles) > 0 || !filter {
-			err := pm.downloader.DeliverBodies(p.id, trasactions, uncles)
+			err := pm.downloader.DeliverBodiesV06(p.id, trasactions, uncles, tails)
 			if err != nil {
 				log.Debug("Failed to deliver bodies", "err", err)
 			}

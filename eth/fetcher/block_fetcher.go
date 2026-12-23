@@ -29,6 +29,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/log"
 	"github.com/XinFinOrg/XDPoSChain/metrics"
+	"github.com/XinFinOrg/XDPoSChain/rlp"
 	"github.com/XinFinOrg/XDPoSChain/trie"
 )
 
@@ -140,6 +141,7 @@ type bodyFilterTask struct {
 	peer         string                 // The source peer of block bodies
 	transactions [][]*types.Transaction // Collection of transactions per block bodies
 	uncles       [][]*types.Header      // Collection of uncles per block bodies
+	tails        [][]rlp.RawValue       // v0.6 body tails per block body (nil: none)
 	time         time.Time              // Arrival time of the blocks' contents
 }
 
@@ -192,9 +194,17 @@ type BlockFetcher struct {
 	completingHook     func([]common.Hash)     // Method to call upon starting a block body fetch (eth/62)
 	signHook           func(*types.Block) error
 	appendM2HeaderHook func(*types.Block) (*types.Block, bool, error)
+
+	parkV06 func(peer string, block *types.Block) // v0.6 blocks waiting for their sidecar
 }
 
 // NewBlockFetcher creates a block fetcher to retrieve blocks based on hash announcements.
+// SetSidecarParking sets where a v0.6 block goes whose consensus sidecar is not held yet.
+// It is called once, before Start.
+func (f *BlockFetcher) SetSidecarParking(park func(peer string, block *types.Block)) {
+	f.parkV06 = park
+}
+
 func NewBlockFetcher(getBlock blockRetrievalFn, verifyHeader headerVerifierFn, handleProposedBlock proposeBlockHandlerFn, broadcastBlock blockBroadcasterFn, chainHeight chainHeightFn, insertBlock blockInsertFn, prepareBlock blockPrepareFn, dropPeer peerDropFn) *BlockFetcher {
 	return &BlockFetcher{
 		notify:              make(chan *blockAnnounce),
@@ -300,7 +310,17 @@ func (f *BlockFetcher) FilterHeaders(peer string, headers []*types.Header, time 
 // FilterBodies extracts all the block bodies that were explicitly requested by
 // the fetcher, returning those that should be handled differently.
 func (f *BlockFetcher) FilterBodies(peer string, transactions [][]*types.Transaction, uncles [][]*types.Header, time time.Time) ([][]*types.Transaction, [][]*types.Header) {
+	txs, uncles, _ := f.FilterBodiesV06(peer, transactions, uncles, nil, time)
+	return txs, uncles
+}
+
+// FilterBodiesV06 is FilterBodies with the v0.6 body tails (the epoch proofs); tails nil or
+// shorter than the bodies means no tail.
+func (f *BlockFetcher) FilterBodiesV06(peer string, transactions [][]*types.Transaction, uncles [][]*types.Header, tails [][]rlp.RawValue, time time.Time) ([][]*types.Transaction, [][]*types.Header, [][]rlp.RawValue) {
 	log.Trace("Filtering bodies", "peer", peer, "txs", len(transactions), "uncles", len(uncles))
+	if tails == nil {
+		tails = make([][]rlp.RawValue, len(transactions))
+	}
 
 	// Send the filter channel to the fetcher
 	filter := make(chan *bodyFilterTask)
@@ -308,20 +328,20 @@ func (f *BlockFetcher) FilterBodies(peer string, transactions [][]*types.Transac
 	select {
 	case f.bodyFilter <- filter:
 	case <-f.quit:
-		return nil, nil
+		return nil, nil, nil
 	}
 	// Request the filtering of the body list
 	select {
-	case filter <- &bodyFilterTask{peer: peer, transactions: transactions, uncles: uncles, time: time}:
+	case filter <- &bodyFilterTask{peer: peer, transactions: transactions, uncles: uncles, tails: tails, time: time}:
 	case <-f.quit:
-		return nil, nil
+		return nil, nil, nil
 	}
 	// Retrieve the bodies remaining after filtering
 	select {
 	case task := <-filter:
-		return task.transactions, task.uncles
+		return task.transactions, task.uncles, task.tails
 	case <-f.quit:
-		return nil, nil
+		return nil, nil, nil
 	}
 }
 
@@ -567,7 +587,7 @@ func (f *BlockFetcher) loop() {
 			blocks := []*types.Block{}
 			// abort early if there's nothing explicitly requested
 			if len(f.completing) > 0 {
-				for i := 0; i < len(task.transactions) && i < len(task.uncles); i++ {
+				for i := 0; i < len(task.transactions) && i < len(task.uncles) && i < len(task.tails); i++ {
 					// Match up a body to any possible completion request
 					var (
 						matched   = false
@@ -590,10 +610,13 @@ func (f *BlockFetcher) loop() {
 						if txnHash != announce.header.TxHash {
 							continue
 						}
+						if !types.BodyMatchesHeader(announce.header, task.tails[i]) {
+							continue
+						}
 						// Mark the body matched, reassemble if still unknown
 						matched = true
 						if f.getBlock(hash) == nil {
-							block := types.NewBlockWithHeader(announce.header).WithBody(types.Body{Transactions: task.transactions[i], Uncles: task.uncles[i]})
+							block := types.NewBlockWithHeader(announce.header).WithBody(types.Body{Transactions: task.transactions[i], Uncles: task.uncles[i], V06Tail: task.tails[i]})
 							block.ReceivedAt = task.time
 							blocks = append(blocks, block)
 						} else {
@@ -603,6 +626,7 @@ func (f *BlockFetcher) loop() {
 					if matched {
 						task.transactions = append(task.transactions[:i], task.transactions[i+1:]...)
 						task.uncles = append(task.uncles[:i], task.uncles[i+1:]...)
+						task.tails = append(task.tails[:i], task.tails[i+1:]...)
 						i--
 						continue
 					}
@@ -718,6 +742,14 @@ func (f *BlockFetcher) insert(peer string, block *types.Block) {
 		isM2 := false
 	again:
 		err := f.verifyHeader(block.Header())
+		if errors.Is(err, consensus.ErrSidecarMissing) {
+			// A v0.6 block that came before its consensus sidecar: not the peer's fault. It
+			// is parked until the sidecar settles and then enqueued again.
+			if f.parkV06 != nil {
+				f.parkV06(peer, block)
+			}
+			return
+		}
 		// Quickly validate the header and propagate the block if it passes
 		switch err {
 		case nil:

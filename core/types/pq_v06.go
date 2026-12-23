@@ -164,6 +164,14 @@ func VerifyEpochProofCommitment(h *Header, bodyTail []rlp.RawValue, v06 bool) er
 	return nil
 }
 
+// BodyMatchesHeader reports whether a body tail is the one the header commits to: no tail
+// without slot 9 or under a zero slot 9, else the proof whose hash is slot 9. It is the
+// delivery check of a fetched body; the fork row is the engine's.
+func BodyMatchesHeader(h *Header, bodyTail []rlp.RawValue) bool {
+	hash, err := h.EpochProofHash()
+	return err == nil && VerifyEpochProofCommitment(h, bodyTail, hash != nil) == nil
+}
+
 // Extra v3 (WP v0.6): 0x03 || rlp([round, [info, gap, bitmap, sigsRoot]]). The
 // QC signatures and the seal travel in the consensus sidecar; the header keeps a
 // 108-slot signer bitmap and SigsRoot, a commitment over them.

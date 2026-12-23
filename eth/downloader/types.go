@@ -20,6 +20,7 @@ import (
 	"fmt"
 
 	"github.com/XinFinOrg/XDPoSChain/core/types"
+	"github.com/XinFinOrg/XDPoSChain/rlp"
 )
 
 // peerDropFn is a callback type for dropping a peer detected as malicious.
@@ -47,6 +48,7 @@ type bodyPack struct {
 	peerId       string
 	transactions [][]*types.Transaction
 	uncles       [][]*types.Header
+	tails        [][]rlp.RawValue
 }
 
 func (p *bodyPack) PeerId() string { return p.peerId }

@@ -116,6 +116,11 @@ var insertErrClasses = []struct {
 	// undecodable one is read the same way on the next attempt: local, and not worth parking.
 	{consensus.ErrGapSnapshotUnavailable, insertErrClass{local: true}, "the epoch gap block snapshot is unavailable"},
 
+	// A post-quantum v0.6 block whose consensus sidecar this node does not hold yet: the
+	// block is not at fault and the sender is not blamed; the sidecar is fetched and the
+	// block imported again.
+	{consensus.ErrSidecarMissing, insertErrClass{local: true}, "the v0.6 consensus sidecar is not held"},
+
 	// Ahead of this node's clock, so the block is queued rather than failed. Not local on its
 	// own: the one path that hands it out wraps it in ErrLocalInsertAheadOfClock.
 	{consensus.ErrFutureBlock, insertErrClass{retryable: true}, ""},
