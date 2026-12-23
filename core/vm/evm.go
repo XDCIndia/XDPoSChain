@@ -578,9 +578,20 @@ func (evm *EVM) initNewContract(contract *Contract, address common.Address) ([]b
 	// If the contract creation ran successfully and no errors were returned,
 	// calculate the gas required to store the code. If there is not enough
 	// gas to store the code, return a code store out-of-gas error immediately.
-	createDataGas := uint64(len(ret)) * params.CreateDataGas
-	if !contract.UseGas(createDataGas, evm.Config.Tracer, tracing.GasChangeCallCodeStorage) {
-		return ret, ErrCodeStoreOutOfGas
+	if evm.chainRules.IsAmsterdam {
+		// EIP-8037: the code deposit is 6 gas per word of execution gas plus
+		// one state byte per code byte; it replaces the 200 gas per byte.
+		n := uint64(len(ret))
+		stateGas := n * params.CostPerStateByte
+		if !contract.UseGas(6*toWordSize(n)+stateGas, evm.Config.Tracer, tracing.GasChangeCallCodeStorage) {
+			return ret, ErrOutOfGas
+		}
+		evm.StateGasAccumulator += stateGas
+	} else {
+		createDataGas := uint64(len(ret)) * params.CreateDataGas
+		if !contract.UseGas(createDataGas, evm.Config.Tracer, tracing.GasChangeCallCodeStorage) {
+			return ret, ErrCodeStoreOutOfGas
+		}
 	}
 
 	evm.StateDB.SetCode(address, ret)
