@@ -263,6 +263,11 @@ func (c *ChainConfig) IsPQStrict(num *big.Int) bool {
 	return isForked(c.PQStrictBlock, num)
 }
 
+// IsPQV06Sidecar returns whether num is at or past the WP v0.6 sidecar block.
+func (c *ChainConfig) IsPQV06Sidecar(num *big.Int) bool {
+	return isForked(c.PQV06SidecarBlock, num)
+}
+
 // GasTable returns the gas table corresponding to the current phase (homestead or homestead reprice).
 //
 // The returned GasTable's fields shouldn't, under any circumstances, be changed.
@@ -313,6 +318,7 @@ type Rules struct {
 	IsPQFixedVerify  bool
 	IsPQBackup       bool
 	IsPQStrict       bool
+	IsPQV06Sidecar   bool
 }
 
 // Rules returns the fork rules that apply at the given block number.
@@ -356,5 +362,6 @@ func (c *ChainConfig) Rules(num *big.Int) Rules {
 		IsPQFixedVerify:  c.IsPQFixedVerify(num),
 		IsPQBackup:       c.IsPQBackup(num),
 		IsPQStrict:       c.IsPQStrict(num),
+		IsPQV06Sidecar:   c.IsPQV06Sidecar(num),
 	}
 }

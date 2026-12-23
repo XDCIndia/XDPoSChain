@@ -45,6 +45,7 @@ var chainConfigDigestCoveredFields = []string{
 	"PQFixedVerifyBlock",
 	"PQStrictBlock",
 	"PQTxBlock",
+	"PQV06SidecarBlock",
 	"PetersburgBlock",
 	"PragueBlock",
 	"RelayerRegistrationSMC",

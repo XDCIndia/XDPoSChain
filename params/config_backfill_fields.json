@@ -366,6 +366,14 @@
     "forkOrderOptional": true
   },
   {
+    "name": "PQV06SidecarBlock",
+    "jsonKey": "pqV06SidecarBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true,
+    "forkOrder": 42,
+    "forkOrderOptional": true
+  },
+  {
     "kind": "address",
     "name": "TRC21IssuerSMC",
     "jsonKey": "trc21IssuerSMC",

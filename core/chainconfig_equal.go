@@ -119,6 +119,9 @@ func (d *chainConfigDigest) writeChainConfig(cfg *params.ChainConfig) {
 	d.writeBigInt(cfg.ChainID)
 	wroteDAOForkSupport := false
 	params.ForEachChainConfigForkBlock(cfg, func(name string, value *big.Int) {
+		if name == "PQV06SidecarBlock" {
+			return // written last, only when set, so older configs keep their digest
+		}
 		if !wroteDAOForkSupport && name == "EIP150Block" {
 			d.writeBool(cfg.DAOForkSupport)
 			wroteDAOForkSupport = true
@@ -138,6 +141,9 @@ func (d *chainConfigDigest) writeChainConfig(cfg *params.ChainConfig) {
 	d.writePQProfile(cfg.XonePQProfileLab)
 	d.writeOptionalUint64(cfg.BogotaTime)
 	d.writeString(cfg.XDCFrameFeeRule)
+	if cfg.PQV06SidecarBlock != nil {
+		d.writeBigInt(cfg.PQV06SidecarBlock)
+	}
 }
 
 func (d *chainConfigDigest) writePQPolicy(p *params.PQPolicy) {

@@ -145,6 +145,7 @@ func TestCloneChainConfigDeepCopiesMigratedForkBlocks(t *testing.T) {
 		PQFixedVerifyBlock:          big.NewInt(179),
 		PQBackupSwitchBlock:         big.NewInt(181),
 		PQStrictBlock:               big.NewInt(182),
+		PQV06SidecarBlock:           big.NewInt(183),
 		DynamicGasLimitBlock:        big.NewInt(180),
 		TIPFixedRewardBlock:         big.NewInt(190),
 		TIPUpgradePenaltyBlock:      big.NewInt(200),

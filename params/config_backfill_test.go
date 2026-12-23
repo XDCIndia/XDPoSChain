@@ -152,6 +152,7 @@ func TestForEachChainConfigForkBlockCoversStandardAndXDCForks(t *testing.T) {
 		"PQConsensusBlock",
 		"PQBackupSwitchBlock",
 		"PQStrictBlock",
+		"PQV06SidecarBlock",
 	}
 
 	if !reflect.DeepEqual(got, want) {
@@ -207,6 +208,7 @@ func TestForEachChainConfigForkOrderBlockCoversValidationOrder(t *testing.T) {
 		"PQConsensusBlock",
 		"PQBackupSwitchBlock",
 		"PQStrictBlock",
+		"PQV06SidecarBlock",
 	}
 
 	if !reflect.DeepEqual(got, want) {

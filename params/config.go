@@ -94,6 +94,10 @@ type ChainConfig struct {
 	PQBackupSwitchBlock *big.Int `json:"pqBackupSwitchBlock,omitempty"`
 	// PQStrictBlock refuses a masternode with no registered key from that epoch.
 	PQStrictBlock *big.Int `json:"pqStrictBlock,omitempty"`
+	// PQV06SidecarBlock is the first block of the WP v0.6 block format: Extra v3
+	// headers whose QC signatures and seal travel in a consensus sidecar, the
+	// header epoch proof slot, and the eth/110 sidecar wire. Nil means never.
+	PQV06SidecarBlock *big.Int `json:"pqV06SidecarBlock,omitempty"`
 	// XonePQPolicy narrows the consensus pair and the account schemes.
 	XonePQPolicy *PQPolicy `json:"xonePqPolicy,omitempty"`
 	// XonePQProfileLab selects a lab profile pair. It is not the hybrid pair above.
@@ -1136,6 +1140,9 @@ func (c *ChainConfig) ActiveForks(block *big.Int) []string {
 	}
 	if c.IsPQTx(block) {
 		activeForks = append(activeForks, "PQTx")
+	}
+	if c.IsPQV06Sidecar(block) {
+		activeForks = append(activeForks, "PQV06Sidecar")
 	}
 	if c.IsPetersburg(block) {
 		activeForks = append(activeForks, "Petersburg")

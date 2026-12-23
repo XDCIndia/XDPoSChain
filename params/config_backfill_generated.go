@@ -312,6 +312,13 @@ var generatedChainConfigBuiltInBackfillForkBlockFields = []chainConfigBigIntFiel
 		get:         func(c *ChainConfig) *big.Int { return c.PQStrictBlock },
 		bind:        func(c *ChainConfig) **big.Int { return &c.PQStrictBlock },
 	},
+	{
+		name:        "PQV06SidecarBlock",
+		jsonKey:     "pqV06SidecarBlock",
+		xdcSpecific: true,
+		get:         func(c *ChainConfig) *big.Int { return c.PQV06SidecarBlock },
+		bind:        func(c *ChainConfig) **big.Int { return &c.PQV06SidecarBlock },
+	},
 }
 
 var generatedChainConfigForkOrderFieldDefs = []struct {
@@ -510,6 +517,10 @@ var generatedChainConfigForkOrderFieldDefs = []struct {
 	},
 	{
 		name:     "PQStrictBlock",
+		optional: alwaysOptionalChainConfigForkOrderField,
+	},
+	{
+		name:     "PQV06SidecarBlock",
 		optional: alwaysOptionalChainConfigForkOrderField,
 	},
 }
