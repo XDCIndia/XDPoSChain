@@ -78,7 +78,7 @@ func blockProcessingRoots(t *testing.T, backend *testBackend, config *params.Cha
 			t.Fatalf("failed to build the message of transaction %d: %v", i, err)
 		}
 		statedb.SetTxContext(tx.Hash(), i)
-		receipt, _, _, err := core.ApplyTransactionWithEVM(msg, new(core.GasPool).AddGas(msg.GasLimit), statedb, block.Number(), block.Hash(), tx, &usedGas, evm, balance)
+		receipt, _, _, _, _, err := core.ApplyTransactionWithEVM(msg, new(core.GasPool).AddGas(msg.GasLimit), statedb, block.Number(), block.Hash(), tx, &usedGas, evm, balance)
 		if err != nil {
 			t.Fatalf("replay of transaction %d failed: %v", i, err)
 		}
