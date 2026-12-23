@@ -5,8 +5,10 @@
 // Amsterdam: a cold account costs 3,000 (COLD_ACCOUNT_ACCESS) instead of the
 // EIP-2929 2,600, EXTCODESIZE and EXTCODECOPY add a warm read (100) for the
 // code, a CALL or CALLCODE that moves value costs 11,300 (CALL_VALUE), the
-// delegate of a delegated callee costs 3,000 cold or 100 warm, and a value
-// CALL into an empty account pays the new account as state gas (EIP-8037).
+// delegate of a delegated callee costs 3,000 cold or 100 warm, a value CALL
+// into an empty account pays the new account as state gas (EIP-8037), and a
+// CREATE or CREATE2 costs 12,000 (CREATE_ACCESS) plus the new account as state
+// gas.
 //
 // The xOne Bogota instruction set (eip7851_xone.go) is the only table that
 // uses these functions, and an EVM selects it only on those chains once
@@ -39,6 +41,13 @@ func enableXOne8038(jt *JumpTable) {
 		op := *jt[g.op]
 		op.dynamicGas = g.fn
 		jt[g.op] = &op
+	}
+	// CREATE and CREATE2 cost CREATE_ACCESS (12,000); the new account is
+	// state gas, charged in opCreate and opCreate2 (chargeCreateState).
+	for _, c := range []OpCode{CREATE, CREATE2} {
+		op := *jt[c]
+		op.constantGas = params.CreateAccessAmsterdam
+		jt[c] = &op
 	}
 }
 

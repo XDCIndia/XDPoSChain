@@ -662,6 +662,44 @@ func opSwap16(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	return nil, nil
 }
 
+// chargeCreateState charges, under the xOne Bogota rules (EIP-8037, as xOneRS
+// and xOneGo meter Amsterdam), the new account of a CREATE or CREATE2 into an
+// empty address as state gas, before the 63/64 split of the remaining gas. A
+// creation that will fail its depth, balance or nonce check pays nothing. It
+// returns the charge and the state gas accumulated before it, which
+// settleCreateState takes.
+func chargeCreateState(evm *EVM, scope *ScopeContext, value *uint256.Int, dest func() common.Address) (uint64, uint64, error) {
+	mark := evm.StateGasAccumulator
+	if !evm.xoneBogota {
+		return 0, mark, nil
+	}
+	caller := scope.Contract.Address()
+	if evm.depth > int(params.CallCreateDepth) || !evm.Context.CanTransfer(evm.StateDB, caller, value) ||
+		evm.StateDB.GetNonce(caller) == math.MaxUint64 || !evm.StateDB.Empty(dest()) {
+		return 0, mark, nil
+	}
+	cost := params.AccountCreationSize * params.CostPerStateByte
+	if !scope.Contract.UseGas(cost, evm.Config.Tracer, tracing.GasChangeCallContractCreation) {
+		return 0, mark, ErrOutOfGas
+	}
+	evm.StateGasAccumulator += cost
+	return cost, mark, nil
+}
+
+// settleCreateState undoes the state gas of a failed creation (EIP-8037): the
+// account charge goes back to the creator, and so does the state gas the
+// reverted init code spent; a halted init code keeps what it burnt.
+func settleCreateState(evm *EVM, scope *ScopeContext, cost, mark uint64, suberr error, returnGas *uint64) {
+	if !evm.xoneBogota || suberr == nil {
+		return
+	}
+	if suberr == ErrExecutionReverted {
+		*returnGas += evm.StateGasAccumulator - mark - cost
+	}
+	evm.StateGasAccumulator = mark
+	scope.Contract.RefundGas(cost, evm.Config.Tracer, tracing.GasChangeCallLeftOverRefunded)
+}
+
 func opCreate(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	if evm.readOnly {
 		return nil, ErrWriteProtection
@@ -670,8 +708,15 @@ func opCreate(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 		value        = scope.Stack.pop()
 		offset, size = scope.Stack.pop(), scope.Stack.pop()
 		input        = scope.Memory.GetCopy(offset.Uint64(), size.Uint64())
-		gas          = scope.Contract.Gas
 	)
+	caller := scope.Contract.Address()
+	stateCost, stateMark, err := chargeCreateState(evm, scope, &value, func() common.Address {
+		return crypto.CreateAddress(caller, evm.StateDB.GetNonce(caller))
+	})
+	if err != nil {
+		return nil, err
+	}
+	gas := scope.Contract.Gas
 	if evm.chainRules.IsEIP150 {
 		gas -= gas / 64
 	}
@@ -680,7 +725,8 @@ func opCreate(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 
 	scope.Contract.UseGas(gas, evm.Config.Tracer, tracing.GasChangeCallContractCreation)
 
-	res, addr, returnGas, suberr := evm.Create(scope.Contract.Address(), input, gas, &value)
+	res, addr, returnGas, suberr := evm.Create(caller, input, gas, &value)
+	settleCreateState(evm, scope, stateCost, stateMark, suberr, &returnGas)
 	// Push item on the stack based on the returned error. If the ruleset is
 	// homestead we must check for CodeStoreOutOfGasError (homestead only
 	// rule) and treat as an error, if the ruleset is frontier we must
@@ -713,15 +759,23 @@ func opCreate2(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 		offset, size = scope.Stack.pop(), scope.Stack.pop()
 		salt         = scope.Stack.pop()
 		input        = scope.Memory.GetCopy(offset.Uint64(), size.Uint64())
-		gas          = scope.Contract.Gas
 	)
+	caller := scope.Contract.Address()
+	stateCost, stateMark, err := chargeCreateState(evm, scope, &endowment, func() common.Address {
+		return crypto.CreateAddress2(caller, salt.Bytes32(), crypto.Keccak256(input))
+	})
+	if err != nil {
+		return nil, err
+	}
+	gas := scope.Contract.Gas
 	// Apply EIP150
 	gas -= gas / 64
 	scope.Contract.UseGas(gas, evm.Config.Tracer, tracing.GasChangeCallContractCreation2)
 	// reuse size int for stackvalue
 	stackvalue := size
-	res, addr, returnGas, suberr := evm.Create2(scope.Contract.Address(), input, gas,
+	res, addr, returnGas, suberr := evm.Create2(caller, input, gas,
 		&endowment, &salt)
+	settleCreateState(evm, scope, stateCost, stateMark, suberr, &returnGas)
 	// Push item on the stack based on the returned error.
 	if suberr != nil {
 		stackvalue.Clear()
