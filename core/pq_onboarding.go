@@ -80,9 +80,26 @@ func ApplyPQPostFreezeOnboarding(config *params.ChainConfig, statedb vm.StateDB,
 // amount from the treasury to the PQ frame account, so total supply is
 // unchanged. A treasury that cannot pay the full amount leaves both balances as
 // they are (reference: xOneRS xone-executor). It reports whether it moved.
+//
+// Then each pqDevnetTreasuryFunds entry of the block runs the same transfer.
 func ApplyPQDevnetTreasuryFund(config *params.ChainConfig, statedb vm.StateDB, number *big.Int) bool {
-	from, to, amount, ok := config.PQDevnetTreasuryFund(number)
-	if !ok || number.Sign() == 0 || statedb.GetBalance(from).Cmp(amount) < 0 {
+	if number == nil || number.Sign() == 0 {
+		return false
+	}
+	moved := false
+	if from, to, amount, ok := config.PQDevnetTreasuryFund(number); ok {
+		moved = pqTreasuryTransfer(statedb, from, to, amount)
+	}
+	for _, f := range config.PQDevnetTreasuryFundsAt(number) {
+		moved = pqTreasuryTransfer(statedb, f.From, f.To, f.Amount) || moved
+	}
+	return moved
+}
+
+// pqTreasuryTransfer moves amount from from to to, or nothing when from holds
+// less than amount or the credit would pass 2^256-1.
+func pqTreasuryTransfer(statedb vm.StateDB, from, to common.Address, amount *big.Int) bool {
+	if statedb.GetBalance(from).Cmp(amount) < 0 || new(big.Int).Add(statedb.GetBalance(to), amount).BitLen() > 256 {
 		return false
 	}
 	statedb.SubBalance(from, amount, tracing.BalanceChangeUnspecified)

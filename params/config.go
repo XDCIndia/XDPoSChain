@@ -120,6 +120,9 @@ type ChainConfig struct {
 	PQDevnetTreasuryFundFrom   *common.Address `json:"pqDevnetTreasuryFundFrom,omitempty"`
 	PQDevnetTreasuryFundTo     *common.Address `json:"pqDevnetTreasuryFundTo,omitempty"`
 	PQDevnetTreasuryFundAmount *PQFundAmount   `json:"pqDevnetTreasuryFundAmount,omitempty"`
+	// PQDevnetTreasuryFunds are later transfers of the same kind, one per
+	// block, applied after the single row (devnet only).
+	PQDevnetTreasuryFunds []PQTreasuryFund `json:"pqDevnetTreasuryFunds,omitempty"`
 	// XonePQPolicy narrows the consensus pair and the account schemes.
 	XonePQPolicy *PQPolicy `json:"xonePqPolicy,omitempty"`
 	// XonePQProfileLab selects a lab profile pair. It is not the hybrid pair above.
@@ -471,7 +474,7 @@ func (c *ChainConfig) Equal(other *ChainConfig) bool {
 		!c.PQV05EquivocationPolicy.equal(other.PQV05EquivocationPolicy) {
 		return false
 	}
-	if !pqFundEqual(c, other) {
+	if !pqFundEqual(c, other) || !pqTreasuryFundsEqual(c.PQDevnetTreasuryFunds, other.PQDevnetTreasuryFunds) {
 		return false
 	}
 	if (c.BogotaTime == nil) != (other.BogotaTime == nil) || (c.BogotaTime != nil && *c.BogotaTime != *other.BogotaTime) {

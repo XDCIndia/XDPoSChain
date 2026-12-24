@@ -632,6 +632,18 @@ var chainConfigTopLevelFields = func() []chainConfigTopLevelField {
 			},
 		},
 		chainConfigTopLevelField{
+			jsonKey: "pqDevnetTreasuryFunds",
+			clone: func(dst, src *ChainConfig) {
+				dst.PQDevnetTreasuryFunds = clonePQTreasuryFunds(src.PQDevnetTreasuryFunds)
+			},
+			marshalValue: func(cfg *ChainConfig) any {
+				return cfg.PQDevnetTreasuryFunds
+			},
+			shouldInferPresence: func(cfg *ChainConfig) bool {
+				return len(cfg.PQDevnetTreasuryFunds) > 0
+			},
+		},
+		chainConfigTopLevelField{
 			jsonKey: "bogotaTime",
 			clone: func(dst, src *ChainConfig) {
 				if src.BogotaTime == nil {
