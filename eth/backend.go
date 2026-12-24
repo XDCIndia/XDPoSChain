@@ -676,20 +676,13 @@ func (e *Ethereum) StartStaking(local bool) error {
 		// The safety record is written and synced before any vote, timeout or seal is
 		// signed; a restart reads it back, so the node never signs twice in a round.
 		if pqChain && XDPoS.EngineV2 != nil && e.safety == nil {
-			r, err := engine_v2.OpenSafetyRecord(e.safetyPath)
+			r, line, err := openSafetyRecord(e.safetyPath, e.config.SafetyMinRound)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrPQSigner, err)
 			}
-			if n := e.config.SafetyMinRound; n > 0 {
-				if err := r.RaiseFloor(n); err != nil {
-					r.Close()
-					return fmt.Errorf("%w: --safety.min-round: %v", ErrPQSigner, err)
-				}
-			}
+			log.Info(line, "path", e.safetyPath)
 			e.safety = r
 			XDPoS.EngineV2.SetSafetyRecord(r)
-			vote, timeout := r.Floor()
-			log.Info("Post-quantum safety record loaded", "path", e.safetyPath, "votedRound", vote, "timeoutRound", timeout)
 		}
 		XDPoS.Authorize(eb, wallet.SignHash)
 	}
@@ -858,6 +851,25 @@ func (e *Ethereum) setPQSigner(v2 *engine_v2.XDPoS_v2, signer common.Address, ke
 	})
 	engine_v2.LogPQSignerLoaded(signer, pk)
 	return nil
+}
+
+// openSafetyRecord opens the post-quantum safety record at path and raises it to the
+// --safety.min-round floor minRound (0: none). line names the floor in force and the highest
+// rounds the record held when loaded, for the operator to check in the log.
+func openSafetyRecord(path string, minRound uint64) (*engine_v2.SafetyRecord, string, error) {
+	r, err := engine_v2.OpenSafetyRecord(path)
+	if err != nil {
+		return nil, "", err
+	}
+	vote, timeout := r.Floor()
+	line := fmt.Sprintf("safety floor: min-round=%d, loaded voted=%d, timeout=%d, seal=%d", minRound, vote, timeout, r.Sealed())
+	if minRound > 0 {
+		if err := r.RaiseFloor(minRound); err != nil {
+			r.Close()
+			return nil, "", fmt.Errorf("--safety.min-round: %v", err)
+		}
+	}
+	return r, line, nil
 }
 
 // ErrPQSigner is wrapped by every StartStaking error that stops a node from staking

@@ -122,3 +122,25 @@ func TestSetPQSignerFailsClosed(t *testing.T) {
 		t.Fatalf("good key file: %v", err)
 	}
 }
+
+// The startup line names the --safety.min-round floor and the highest rounds the record held
+// when loaded; the floor is then in force, and a restart shows it as loaded.
+func TestSafetyFloorStartupLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pq-safety.rec")
+	r, line, err := openSafetyRecord(path, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "safety floor: min-round=500, loaded voted=0, timeout=0, seal=0"; line != want {
+		t.Fatalf("line %q, want %q", line, want)
+	}
+	r.Close()
+	r, line, err = openSafetyRecord(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if want := "safety floor: min-round=0, loaded voted=500, timeout=501, seal=500"; line != want {
+		t.Fatalf("after restart: line %q, want %q", line, want)
+	}
+}

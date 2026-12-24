@@ -3,6 +3,7 @@ package engine_v2_tests
 import (
 	"fmt"
 	"math/big"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,7 +11,9 @@ import (
 
 	"github.com/XinFinOrg/XDPoSChain/accounts"
 	"github.com/XinFinOrg/XDPoSChain/accounts/abi/bind/backends"
+	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/engines/engine_v2"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/params"
 	"github.com/stretchr/testify/assert"
@@ -725,4 +728,24 @@ func TestVotePoolKeepGoodHygiene(t *testing.T) {
 			assert.Fail(t, "Did not clean up the vote pool")
 		}
 	}
+}
+
+// Before StartStaking authorizes the engine (which it does only after the PQ signer and the
+// safety record are loaded), no vote or timeout is signed and the record is not touched.
+func TestNoBFTSigningBeforeSignerLoaded(t *testing.T) {
+	blockchain, _, currentBlock, _, _, _ := PrepareXDCTestBlockChainForV2Engine(t, 905, params.TestXDPoSMockChainConfig, nil)
+	engineV2 := blockchain.Engine().(*XDPoS.XDPoS).EngineV2
+	engineV2.Authorize(common.Address{}, nil) // the state before StartStaking
+	r, err := engine_v2.OpenSafetyRecord(filepath.Join(t.TempDir(), "pq-safety.rec"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	engineV2.SetSafetyRecord(r)
+	assert.Nil(t, engineV2.ProposedBlockHandler(blockchain, currentBlock.Header()))
+	assert.Nil(t, engineV2.OnCountdownTimeout(time.Now(), blockchain))
+	vote, timeout := r.Floor()
+	assert.Equal(t, uint64(0), vote+timeout+r.Sealed(), "a round was burned before the signer was loaded")
+	_, _, _, _, voted, _ := engineV2.GetPropertiesFaker()
+	assert.Equal(t, types.Round(0), voted, "voted before the signer was loaded")
 }

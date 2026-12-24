@@ -185,6 +185,13 @@ func (r *SafetyRecord) RaiseFloor(n uint64) error {
 	return nil
 }
 
+// Sealed returns the highest sealed round on record.
+func (r *SafetyRecord) Sealed() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.s.sealRound
+}
+
 // Sign decides the signature of kind at round (and block number for a seal) and, when it is
 // allowed and changes the record, writes and syncs the new record. Only then may the caller
 // sign.
