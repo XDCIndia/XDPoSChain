@@ -87,6 +87,10 @@ type Ethereum struct {
 	lendingPool     *legacypool.LendingPool
 	protocolManager *ProtocolManager
 
+	// Post-quantum validator: the anti-double-signing safety record, opened by StartStaking.
+	safetyPath string
+	safety     *engine_v2.SafetyRecord
+
 	// DB interfaces
 	chainDb ethdb.Database // Block chain database
 
@@ -172,6 +176,7 @@ func New(stack *node.Node, config *ethconfig.Config, XDCXServ *XDCx.XDCX, lendin
 		bloomRequests:  make(chan chan *bloombits.Retrieval),
 		bloomIndexer:   NewBloomIndexer(chainDb, params.BloomBitsBlocks, params.BloomConfirms),
 		p2pServer:      stack.Server(),
+		safetyPath:     stack.ResolvePath("pq-safety.rec"),
 	}
 	// Inject XDCX Service into main Eth Service.
 	if XDCXServ != nil {
@@ -666,6 +671,18 @@ func (e *Ethereum) StartStaking(local bool) error {
 					return err3
 				}
 			}
+		}
+		// The safety record is written and synced before any vote, timeout or seal is
+		// signed; a restart reads it back, so the node never signs twice in a round.
+		if pqChain && XDPoS.EngineV2 != nil && e.safety == nil {
+			r, err := engine_v2.OpenSafetyRecord(e.safetyPath)
+			if err != nil {
+				return fmt.Errorf("%w: %v", ErrPQSigner, err)
+			}
+			e.safety = r
+			XDPoS.EngineV2.SetSafetyRecord(r)
+			vote, timeout := r.Floor()
+			log.Info("Post-quantum safety record loaded", "path", e.safetyPath, "votedRound", vote, "timeoutRound", timeout)
 		}
 		XDPoS.Authorize(eb, wallet.SignHash)
 	}

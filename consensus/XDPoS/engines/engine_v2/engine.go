@@ -53,6 +53,7 @@ type XDPoS_v2 struct {
 	signer   common.Address  // Ethereum address of the signing key
 	signFn   clique.SignerFn // Signer function to authorize hashes with
 	pqSigner *pqSignerState  // nil when PQ signing is not configured
+	safety   *SafetyRecord   // anti-double-signing record; nil: none (tests, followers)
 	pqWarn   warnLimiter     // rate limit of the PQ signer warning lines
 	lock     sync.RWMutex    // Protects the signer fields
 	signLock sync.RWMutex    // Protects the signer fields

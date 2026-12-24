@@ -23,6 +23,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/accounts"
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/consensus"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/utils"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/crypto"
 	"github.com/XinFinOrg/XDPoSChain/log"
@@ -123,8 +124,15 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 	signer, signFn, pqs := x.signer, x.signFn, x.pqSigner
 	x.signLock.RUnlock()
 
+	var extra types.ExtraFields_v2
+	if err := utils.DecodeBytesExtraFields(header.Extra, &extra); err != nil {
+		return nil, fmt.Errorf("seal: round of block %d: %w", header.Number, err)
+	}
 	// Fast path: classical for blocks before pqConsensusBlock.
 	if !x.chainConfig.IsPQConsensus(header.Number) {
+		if err := x.recordSign(safetySeal, uint64(extra.Round), header.Number.Uint64(), sigHash(header)); err != nil {
+			return nil, err
+		}
 		return signFn(accounts.Account{Address: signer}, sigHash(header).Bytes())
 	}
 
@@ -143,6 +151,11 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 		if hybrid, err = x.pqSignMode(chain, pqRoleSeal, gap, index, x.pqPureSeal(header.Number)); err != nil {
 			return nil, err
 		}
+	}
+	// The record is written after the key check (a refused seal burns no round) and
+	// before any signature is made.
+	if err := x.recordSign(safetySeal, uint64(extra.Round), header.Number.Uint64(), sigHash(header)); err != nil {
+		return nil, err
 	}
 	if !hybrid {
 		// Classical epoch: even though block >= pqConsensusBlock, the epoch
@@ -200,15 +213,15 @@ func (x *XDPoS_v2) signVoteHybrid(chain consensus.ChainReader, blockInfo *types.
 			return nil, err
 		}
 	}
+	legacyVote := types.VoteSigHash(&types.VoteForSign{ProposedBlockInfo: blockInfo, GapNumber: gapNumber})
+	if err := x.recordSign(safetyVote, uint64(blockInfo.Round), blockInfo.Number.Uint64(), legacyVote); err != nil {
+		return nil, err
+	}
 	if !hybrid {
-		return x.signSignature(types.VoteSigHash(&types.VoteForSign{
-			ProposedBlockInfo: blockInfo,
-			GapNumber:         gapNumber,
-		}))
+		return x.signSignature(legacyVote)
 	}
 	msg := x.voteMessage(blockInfo, gapNumber)
-	legacy := types.VoteSigHash(&types.VoteForSign{ProposedBlockInfo: blockInfo, GapNumber: gapNumber})
-	return x.signHybridRole("vote", legacy, msg)
+	return x.signHybridRole("vote", legacyVote, msg)
 }
 
 // signTimeoutHybrid signs a timeout, using hybrid signing in hybrid epochs and
@@ -224,15 +237,15 @@ func (x *XDPoS_v2) signTimeoutHybrid(chain consensus.ChainReader, round types.Ro
 			return nil, err
 		}
 	}
+	legacyTimeout := types.TimeoutSigHash(&types.TimeoutForSign{Round: round, GapNumber: gapNumber})
+	if err := x.recordSign(safetyTimeout, uint64(round), 0, legacyTimeout); err != nil {
+		return nil, err
+	}
 	if !hybrid {
-		return x.signSignature(types.TimeoutSigHash(&types.TimeoutForSign{
-			Round:     round,
-			GapNumber: gapNumber,
-		}))
+		return x.signSignature(legacyTimeout)
 	}
 	msg := x.timeoutMessage(round, gapNumber)
-	legacy := types.TimeoutSigHash(&types.TimeoutForSign{Round: round, GapNumber: gapNumber})
-	return x.signHybridRole("timeout", legacy, msg)
+	return x.signHybridRole("timeout", legacyTimeout, msg)
 }
 
 // LogPQSignerLoaded emits a "PQ signer ready" log line without key bytes.
@@ -242,4 +255,34 @@ func LogPQSignerLoaded(signer common.Address, pk []byte) {
 	log.Info("[PQ signer] ML-DSA-65 key loaded",
 		"signer", signer,
 		"pkHash", fmt.Sprintf("%x...", pkHash[:4]))
+}
+
+// SetSafetyRecord makes r the anti-double-signing record of every vote, timeout and seal
+// this node signs, and raises the voted round to the floor it holds, so a restarted node
+// never votes again in a round it voted in.
+func (x *XDPoS_v2) SetSafetyRecord(r *SafetyRecord) {
+	x.signLock.Lock()
+	x.safety = r
+	x.signLock.Unlock()
+	if r == nil {
+		return
+	}
+	vote, _ := r.Floor()
+	x.lock.Lock()
+	if types.Round(vote) > x.highestVotedRound {
+		x.highestVotedRound = types.Round(vote)
+	}
+	x.lock.Unlock()
+}
+
+// recordSign writes the safety record for a signature of kind at round before it is made;
+// nil without a record.
+func (x *XDPoS_v2) recordSign(kind safetyKind, round, number uint64, d common.Hash) error {
+	x.signLock.RLock()
+	r := x.safety
+	x.signLock.RUnlock()
+	if r == nil {
+		return nil
+	}
+	return r.Sign(kind, round, number, d)
 }
