@@ -161,6 +161,30 @@ func (r *SafetyRecord) Floor() (vote, timeout uint64) {
 	return r.s.vote, r.s.timeout
 }
 
+// RaiseFloor persists a restore floor before any signing (a key moved from another
+// validator): no vote, timeout or seal at round n or below signs afterwards. It never lowers
+// what the record holds.
+func (r *SafetyRecord) RaiseFloor(n uint64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	next := r.s
+	next.vote = max(next.vote, n)
+	if next.timeout <= n {
+		next.timeout, next.timeoutDigest = n+1, common.Hash{}
+	}
+	if next.sealRound < n || next.sealNumber == 0 {
+		next.sealRound, next.sealNumber = max(next.sealRound, n), max(next.sealNumber, 1)
+	}
+	if next == r.s {
+		return nil
+	}
+	if err := r.persist(next.encode()); err != nil {
+		return fmt.Errorf("safety record: %w", err)
+	}
+	r.s = next
+	return nil
+}
+
 // Sign decides the signature of kind at round (and block number for a seal) and, when it is
 // allowed and changes the record, writes and syncs the new record. Only then may the caller
 // sign.

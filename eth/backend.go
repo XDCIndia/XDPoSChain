@@ -680,6 +680,12 @@ func (e *Ethereum) StartStaking(local bool) error {
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrPQSigner, err)
 			}
+			if n := e.config.SafetyMinRound; n > 0 {
+				if err := r.RaiseFloor(n); err != nil {
+					r.Close()
+					return fmt.Errorf("%w: --safety.min-round: %v", ErrPQSigner, err)
+				}
+			}
 			e.safety = r
 			XDPoS.EngineV2.SetSafetyRecord(r)
 			vote, timeout := r.Floor()

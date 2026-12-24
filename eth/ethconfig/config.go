@@ -136,4 +136,7 @@ type Config struct {
 	// hybrid block signing on chain 5051. PQPassword is the password to decrypt it.
 	PQKeyFile  string `toml:",omitempty"`
 	PQPassword string `toml:"-"` // never serialised
+	// SafetyMinRound seeds the post-quantum safety record: nothing is signed at this round or
+	// below (--safety.min-round). It never lowers the record.
+	SafetyMinRound uint64 `toml:",omitempty"`
 }

@@ -93,3 +93,43 @@ func TestSafetyRecordSeal(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A seeded floor (--safety.min-round N): a fresh record refuses round N and below for votes,
+// timeouts and seals and signs N+1; a restart keeps the floor; a lower seed does not lower it.
+func TestSafetyRecordMinRoundFloor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "floor.rec")
+	r, err := OpenSafetyRecord(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RaiseFloor(100); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []safetyKind{safetyVote, safetyTimeout, safetySeal} {
+		for _, round := range []uint64{99, 100} {
+			if err := r.Sign(k, round, 1, common.Hash{}); !errors.Is(err, ErrEquivocation) {
+				t.Fatalf("kind %d round %d under the floor 100: %v", k, round, err)
+			}
+		}
+	}
+	r.Close()
+	r, err = OpenSafetyRecord(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.RaiseFloor(50); err != nil {
+		t.Fatal(err)
+	}
+	if vote, timeout := r.Floor(); vote != 100 || timeout != 101 {
+		t.Fatalf("floor after restart and a lower seed: vote %d timeout %d", vote, timeout)
+	}
+	for _, k := range []safetyKind{safetyVote, safetyTimeout, safetySeal} {
+		if err := r.Sign(k, 100, 1, common.Hash{}); !errors.Is(err, ErrEquivocation) {
+			t.Fatalf("kind %d round 100 after restart: %v", k, err)
+		}
+		if err := r.Sign(k, 101, 1, common.Hash{}); err != nil {
+			t.Fatalf("kind %d round 101: %v", k, err)
+		}
+	}
+}

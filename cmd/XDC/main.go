@@ -62,6 +62,7 @@ var (
 		utils.PasswordFileFlag,
 		utils.PQKeyFileFlag,
 		utils.PQPasswordFileFlag,
+		utils.SafetyMinRoundFlag,
 		utils.PeersAllowlistFlag,
 		utils.PeersDenylistFlag,
 		utils.BootnodesFlag,

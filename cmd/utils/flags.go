@@ -411,6 +411,11 @@ var (
 		Usage:    "Path to a file containing the password for --pq.keyfile",
 		Category: flags.AccountCategory,
 	}
+	SafetyMinRoundFlag = &cli.Uint64Flag{
+		Name:     "safety.min-round",
+		Usage:    "Seed the post-quantum anti-double-signing record: no vote, timeout or seal at this round or below (a key moved from another validator); never lowers the record",
+		Category: flags.AccountCategory,
+	}
 
 	// EVM settings
 	VMEnableDebugFlag = &cli.BoolFlag{
@@ -1798,6 +1803,9 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 func setPQSigningConfig(ctx *cli.Context, cfg *ethconfig.Config) {
 	if ctx.IsSet(PQKeyFileFlag.Name) {
 		cfg.PQKeyFile = ctx.String(PQKeyFileFlag.Name)
+	}
+	if ctx.IsSet(SafetyMinRoundFlag.Name) {
+		cfg.SafetyMinRound = ctx.Uint64(SafetyMinRoundFlag.Name)
 	}
 	if ctx.IsSet(PQPasswordFileFlag.Name) {
 		pass, err := os.ReadFile(ctx.String(PQPasswordFileFlag.Name))
