@@ -140,7 +140,7 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 	if hybrid {
 		// The loaded key must be the registered Seal key. Without a PQ signer, a
 		// signer with a registered key gets an error, not a 65 B seal that peers refuse.
-		if hybrid, err = x.pqSignMode(chain, pqRoleSeal, gap, index); err != nil {
+		if hybrid, err = x.pqSignMode(chain, pqRoleSeal, gap, index, x.pqPureSeal(header.Number)); err != nil {
 			return nil, err
 		}
 	}
@@ -196,7 +196,7 @@ func (x *XDPoS_v2) signVoteHybrid(chain consensus.ChainReader, blockInfo *types.
 	index, hybrid := x.pqGapEpoch(gapNumber)
 	if hybrid {
 		var err error
-		if hybrid, err = x.pqSignMode(chain, pqRoleVote, gapNumber, index); err != nil {
+		if hybrid, err = x.pqSignMode(chain, pqRoleVote, gapNumber, index, x.pqPureGap(gapNumber)); err != nil {
 			return nil, err
 		}
 	}
@@ -220,7 +220,7 @@ func (x *XDPoS_v2) signTimeoutHybrid(chain consensus.ChainReader, round types.Ro
 	index, hybrid := x.pqGapEpoch(gapNumber)
 	if hybrid {
 		var err error
-		if hybrid, err = x.pqSignMode(chain, pqRoleTimeout, gapNumber, index); err != nil {
+		if hybrid, err = x.pqSignMode(chain, pqRoleTimeout, gapNumber, index, x.pqPureGap(gapNumber)); err != nil {
 			return nil, err
 		}
 	}

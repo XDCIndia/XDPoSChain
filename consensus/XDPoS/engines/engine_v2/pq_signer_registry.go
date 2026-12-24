@@ -59,8 +59,10 @@ func pqKeyID(key []byte) string {
 //     verify;
 //   - the registry cannot be read.
 //
-// A signer with no registered key signs classically, as peers accept it.
-func (x *XDPoS_v2) pqSignMode(chain consensus.ChainReader, role, gap, index uint64) (bool, error) {
+// A signer with no registered key signs classically, as peers accept it, except in
+// post-quantum Stage 4 (pure): no classical signature counts there, and a signer that wrote
+// its safety record first would burn the round, so it refuses before signing.
+func (x *XDPoS_v2) pqSignMode(chain consensus.ChainReader, role, gap, index uint64, pure bool) (bool, error) {
 	x.signLock.RLock()
 	signer, pqs := x.signer, x.pqSigner
 	x.signLock.RUnlock()
@@ -70,6 +72,10 @@ func (x *XDPoS_v2) pqSignMode(chain consensus.ChainReader, role, gap, index uint
 		return false, fmt.Errorf("cannot check the PQ %s key of %s: %w", pqRoleNames[role], signer, err)
 	}
 	registered, ok := keys[signer]
+	if !ok && pure {
+		return false, fmt.Errorf("post-quantum Stage 4 needs a registered %s key for %s in epoch %d (gap %d): "+
+			"refusing a classical signature that no peer counts", pqRoleNames[role], signer, index, gap)
+	}
 	if !ok {
 		if x.pqWarn.allow("unregistered-"+pqRoleNames[role], time.Now()) {
 			log.Warn("[PQ signer] no key registered for this role in this epoch, signing classically",

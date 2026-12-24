@@ -50,7 +50,7 @@ func TestPQRegistryMismatchOwnKeyNotSigned(t *testing.T) {
 	x, chain, _ := ownKeyEngine(t, true, otherPK)
 
 	for _, role := range []uint64{pqRoleSeal, pqRoleVote, pqRoleTimeout} {
-		hybrid, err := x.pqSignMode(chain, role, 2250, 3)
+		hybrid, err := x.pqSignMode(chain, role, 2250, 3, false)
 		if err == nil || hybrid || !strings.Contains(err.Error(), "not the registered "+pqRoleNames[role]+" key") {
 			t.Fatalf("%s: got hybrid=%v err=%v, want a mismatch error", pqRoleNames[role], hybrid, err)
 		}
@@ -92,7 +92,7 @@ func TestPQRegistryNoPQSignerNeverClassicalForRegistered(t *testing.T) {
 func TestPQRegistryMatchingKeySigns(t *testing.T) {
 	x, chain, _ := ownKeyEngine(t, true, nil)
 	for _, role := range []uint64{pqRoleSeal, pqRoleVote, pqRoleTimeout} {
-		if hybrid, err := x.pqSignMode(chain, role, 2250, 3); err != nil || !hybrid {
+		if hybrid, err := x.pqSignMode(chain, role, 2250, 3, false); err != nil || !hybrid {
 			t.Fatalf("%s: hybrid=%v err=%v", pqRoleNames[role], hybrid, err)
 		}
 	}
@@ -112,13 +112,13 @@ func TestPQRegistryPerRoleKeys(t *testing.T) {
 	if err := x.db.Put(pqRoleKeysKey(pqRoleVote, gap.Hash()), enc); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := x.pqSignMode(chain, pqRoleSeal, 2250, 3); err != nil {
+	if _, err := x.pqSignMode(chain, pqRoleSeal, 2250, 3, false); err != nil {
 		t.Fatalf("seal key matches: %v", err)
 	}
-	if _, err := x.pqSignMode(chain, pqRoleVote, 2250, 3); err == nil {
+	if _, err := x.pqSignMode(chain, pqRoleVote, 2250, 3, false); err == nil {
 		t.Fatal("vote key differs from the loaded key, want an error")
 	}
-	if _, err := x.pqSignMode(chain, pqRoleTimeout, 2250, 3); err != nil {
+	if _, err := x.pqSignMode(chain, pqRoleTimeout, 2250, 3, false); err != nil {
 		t.Fatalf("timeout key matches: %v", err)
 	}
 }
@@ -244,5 +244,27 @@ func TestPQRegistrySealOwnKey(t *testing.T) {
 	sig, err := x.signHybridSeal(chain, h)
 	if err != nil || len(sig) != hybridSealSize {
 		t.Fatalf("seal with the registered key: %d B, err %v", len(sig), err)
+	}
+}
+
+// In post-quantum Stage 4 a signer with no registered key refuses to sign a vote or a
+// timeout: a classical 65 B signature is never counted there.
+func TestPQStage4UnregisteredRefusesToSign(t *testing.T) {
+	x, chain, _ := ownKeyEngine(t, true, nil)
+	x.chainConfig.PQV05Stage4Block = big.NewInt(0)
+	x.signer = common.Address{0xaa}
+	x.signFn = func(_ accounts.Account, hash []byte) ([]byte, error) { return make([]byte, 65), nil }
+	if sig, err := x.signTimeoutHybrid(chain, 5, 2250); err == nil {
+		t.Fatalf("Stage 4 timeout signed by an unregistered signer: %d B", len(sig))
+	}
+	bi := &types.BlockInfo{Hash: common.Hash{1}, Number: big.NewInt(2701), Round: 5}
+	if sig, err := x.signVoteHybrid(chain, bi, 2250); err == nil {
+		t.Fatalf("Stage 4 vote signed by an unregistered signer: %d B", len(sig))
+	}
+	// the registered signer still signs in Stage 4
+	x2, chain2, _ := ownKeyEngine(t, true, nil)
+	x2.chainConfig.PQV05Stage4Block = big.NewInt(0)
+	if sig, err := x2.signTimeoutHybrid(chain2, 5, 2250); err != nil || len(sig) != hybridSealSize {
+		t.Fatalf("Stage 4 registered timeout: %d B, %v", len(sig), err)
 	}
 }
