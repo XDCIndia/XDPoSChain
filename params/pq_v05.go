@@ -196,7 +196,7 @@ func (c *ChainConfig) hasPQV05Row() bool {
 			return true
 		}
 	}
-	return c.PQV05EquivocationPolicy != nil
+	return c.PQV05EquivocationPolicy != nil || len(c.PQDevnetTreasuryFunds) > 0
 }
 
 func bothPQV05RowsSet(before, after *big.Int) bool { return before != nil && after != nil }
@@ -259,6 +259,9 @@ func (c *ChainConfig) validatePQV05Rows() error {
 		return fmt.Errorf("invalid chain config: %w: restrictedEcrecoverBlock %v must be at or after pragueBlock %v", ErrWrongForkSwitchOrder, n, c.PragueBlock)
 	}
 	if err := c.validatePQDevnetTreasuryFund(); err != nil {
+		return err
+	}
+	if err := c.validatePQDevnetTreasuryFunds(); err != nil {
 		return err
 	}
 	if c.PQV05EquivocationPolicy != nil {

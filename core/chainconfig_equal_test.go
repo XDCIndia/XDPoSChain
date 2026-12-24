@@ -88,6 +88,7 @@ var chainConfigDigestCoveredFields = []string{
 	"PQDevnetTreasuryFundFrom",
 	"PQDevnetTreasuryFundTo",
 	"PQDevnetTreasuryFundAmount",
+	"PQDevnetTreasuryFunds",
 	"PQV05EquivocationPolicy",
 }
 

@@ -113,3 +113,110 @@ func pqFundEqual(a, b *ChainConfig) bool {
 	return addrEq(a.PQDevnetTreasuryFundFrom, b.PQDevnetTreasuryFundFrom) && addrEq(a.PQDevnetTreasuryFundTo, b.PQDevnetTreasuryFundTo) &&
 		(x == nil) == (y == nil) && (x == nil || x.Cmp(&y.Int) == 0)
 }
+
+// PQTreasuryFund is one entry of the pqDevnetTreasuryFunds list: at Block,
+// before the first transaction and after the single row, Amount wei move from
+// From to To (devnet only). Its JSON form is an object with exactly the
+// lowercase fields block (a JSON integer), from, to and amount (as
+// pqDevnetTreasuryFundAmount).
+type PQTreasuryFund struct {
+	Block    uint64
+	From, To common.Address
+	Amount   *big.Int
+}
+
+var pqTreasuryFundFields = []string{"block", "from", "to", "amount"}
+
+func (f *PQTreasuryFund) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
+		return fmt.Errorf("invalid pqDevnetTreasuryFunds entry %s: not an object", data)
+	}
+	if len(raw) != len(pqTreasuryFundFields) {
+		return fmt.Errorf("invalid pqDevnetTreasuryFunds entry %s: want exactly the fields %v", data, pqTreasuryFundFields)
+	}
+	for _, k := range pqTreasuryFundFields {
+		v, ok := raw[k]
+		if !ok || string(v) == "null" {
+			return fmt.Errorf("invalid pqDevnetTreasuryFunds entry %s: missing %s", data, k)
+		}
+	}
+	var amount PQFundAmount
+	if err := json.Unmarshal(raw["block"], &f.Block); err != nil {
+		return fmt.Errorf("invalid pqDevnetTreasuryFunds block %s", raw["block"])
+	}
+	if err := json.Unmarshal(raw["from"], &f.From); err != nil {
+		return fmt.Errorf("invalid pqDevnetTreasuryFunds from %s", raw["from"])
+	}
+	if err := json.Unmarshal(raw["to"], &f.To); err != nil {
+		return fmt.Errorf("invalid pqDevnetTreasuryFunds to %s", raw["to"])
+	}
+	if err := json.Unmarshal(raw["amount"], &amount); err != nil {
+		return err
+	}
+	f.Amount = new(big.Int).Set(&amount.Int)
+	return nil
+}
+
+func (f PQTreasuryFund) MarshalJSON() ([]byte, error) {
+	return json.Marshal(map[string]any{"block": f.Block, "from": f.From, "to": f.To, "amount": f.Amount.String()})
+}
+
+// PQDevnetTreasuryFundsAt returns the pqDevnetTreasuryFunds entries of block
+// num (at most one: the blocks are strictly increasing).
+func (c *ChainConfig) PQDevnetTreasuryFundsAt(num *big.Int) []PQTreasuryFund {
+	if c == nil || num == nil || !num.IsUint64() {
+		return nil
+	}
+	var out []PQTreasuryFund
+	for _, f := range c.PQDevnetTreasuryFunds {
+		if f.Block == num.Uint64() {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// validatePQDevnetTreasuryFunds applies the reference rules of the list:
+// every block >= 1 and strictly increasing, from != to, a non-zero amount.
+func (c *ChainConfig) validatePQDevnetTreasuryFunds() error {
+	var prev uint64
+	for i, f := range c.PQDevnetTreasuryFunds {
+		switch {
+		case f.Block == 0:
+			return fmt.Errorf("invalid chain config: pqDevnetTreasuryFunds[%d] block 0 (must be >= 1)", i)
+		case i > 0 && f.Block <= prev:
+			return fmt.Errorf("invalid chain config: pqDevnetTreasuryFunds[%d] block %d is not above %d", i, f.Block, prev)
+		case f.From == f.To:
+			return fmt.Errorf("invalid chain config: pqDevnetTreasuryFunds[%d] from and to are the same address", i)
+		case f.Amount == nil || f.Amount.Sign() <= 0:
+			return fmt.Errorf("invalid chain config: pqDevnetTreasuryFunds[%d] amount must be > 0", i)
+		}
+		prev = f.Block
+	}
+	return nil
+}
+
+func clonePQTreasuryFunds(l []PQTreasuryFund) []PQTreasuryFund {
+	if l == nil {
+		return nil
+	}
+	out := make([]PQTreasuryFund, len(l))
+	for i, f := range l {
+		out[i] = f
+		out[i].Amount = new(big.Int).Set(f.Amount)
+	}
+	return out
+}
+
+func pqTreasuryFundsEqual(a, b []PQTreasuryFund) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Block != b[i].Block || a[i].From != b[i].From || a[i].To != b[i].To || a[i].Amount.Cmp(b[i].Amount) != 0 {
+			return false
+		}
+	}
+	return true
+}

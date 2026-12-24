@@ -151,6 +151,16 @@ func (d *chainConfigDigest) writeChainConfig(cfg *params.ChainConfig) {
 	if a := cfg.PQDevnetTreasuryFundAmount; d.writeNilMarker(a == nil) {
 		d.writeBigInt(&a.Int)
 	}
+	// written only when set, so a config without the list keeps its digest
+	if len(cfg.PQDevnetTreasuryFunds) > 0 {
+		d.writeUint64(uint64(len(cfg.PQDevnetTreasuryFunds)))
+	}
+	for _, f := range cfg.PQDevnetTreasuryFunds {
+		d.writeUint64(f.Block)
+		d.writeAddress(f.From)
+		d.writeAddress(f.To)
+		d.writeBigInt(f.Amount)
+	}
 }
 
 func (d *chainConfigDigest) writePQPolicy(p *params.PQPolicy) {
