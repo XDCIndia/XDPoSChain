@@ -242,3 +242,37 @@ func TestPQV06ParkBounded(t *testing.T) {
 		t.Fatal("block without a sidecar resumed")
 	}
 }
+
+// A store full of settled sidecars does not refuse a new chunk: the oldest settled one is
+// evicted and the chunk stored, so import cannot wedge behind a backlog.
+func TestPQV06SidecarStoreFullEvictsSettled(t *testing.T) {
+	src := &pqsidecar.Source{Store: pqsidecar.NewStore(pqsidecar.StoreOptions{DB: memorydb.New(), MaxEntries: 2}), EpochLen: 90}
+	pm := &ProtocolManager{peers: newPeerSet(), sidecars: src, held: &heldV06{blocks: map[common.Hash]heldBlock{}}}
+	p, app := pipePeer(t, xdc111)
+	put := func(epoch uint64, block common.Hash) {
+		t.Helper()
+		frames, err := pqsidecar.SplitSidecar(epoch, block, 2, bytes.Repeat([]byte{7}, 300))
+		if err != nil {
+			t.Fatal(err)
+		}
+		send(t, app, pqsidecar.SidecarMsg, frames[0])
+		if err := pm.handleMsg(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old, mid, next := common.HexToHash("0x01"), common.HexToHash("0x02"), common.HexToHash("0x03")
+	for i, b := range []common.Hash{old, mid} {
+		put(uint64(18+i), b)
+		src.Store.Settle(uint64(18+i), b, func(uint16, []byte) bool { return true })
+	}
+	put(20, next)
+	if _, _, ok := src.Store.Get(20, next); !ok {
+		t.Fatal("chunk refused by a store full of settled sidecars")
+	}
+	if _, _, ok := src.Store.Get(18, old); ok {
+		t.Fatal("oldest settled sidecar kept")
+	}
+	if _, _, ok := src.Store.Get(19, mid); !ok {
+		t.Fatal("newer settled sidecar evicted")
+	}
+}
