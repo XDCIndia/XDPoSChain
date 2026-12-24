@@ -312,3 +312,37 @@ func TestPQV06OwnSidecarSentWithBlock(t *testing.T) {
 		t.Fatal("sidecar sent to an xdc100 peer")
 	}
 }
+
+// Live 5150 (round 55,814): the leader's block arrived without its sidecar and was parked;
+// the request for the sidecar went unanswered and the block waited ~11 s for the downloader,
+// so the next leader missed its round. A block parked for longer than heldRetry is asked of
+// every eth/111 peer again, once per heldRetry, until its sidecar settles.
+func TestPQV06ParkedBlockAsksAllPeersAgain(t *testing.T) {
+	pm := newV06TestManager(t)
+	var apps []*p2p.MsgPipeRW
+	for i := 0; i < 3; i++ {
+		p, app := pipePeer(t, xdc111)
+		p.id = string(rune('a' + i))
+		if err := pm.peers.Register(p); err != nil {
+			t.Fatal(err)
+		}
+		apps = append(apps, app)
+	}
+	h := &types.Header{Number: big.NewInt(1800), Extra: []byte{3, 1}, Difficulty: common.Big1}
+	block := types.NewBlockWithHeader(h)
+	pm.held.blocks[block.Hash()] = heldBlock{peer: "a", block: block, at: time.Now(), asked: time.Now()}
+
+	pm.retryHeldSidecars(time.Now()) // just asked: no new request
+	go pm.retryHeldSidecars(time.Now().Add(2 * heldRetry))
+	want := (&pqsidecar.GetSidecar{Epoch: 20, Block: block.Hash()}).Encode()
+	for i, app := range apps {
+		msg, err := app.ReadMsg()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(msg.Payload)
+		if msg.Code != pqsidecar.GetSidecarMsg || !bytes.Equal(body, want) {
+			t.Fatalf("peer %d: code %#x, body %x", i, msg.Code, body)
+		}
+	}
+}

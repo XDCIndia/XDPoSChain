@@ -470,6 +470,7 @@ func (pm *ProtocolManager) fetchCertified(p *peer, info *types.BlockInfo) {
 	if head == nil || n <= head.Number.Uint64() || n > head.Number.Uint64()+maxCertifiedFetch || pm.blockchain.HasBlock(info.Hash, n) {
 		return
 	}
+	log.Info("Fetching a certified block not held", "number", n, "hash", info.Hash, "peer", p.id)
 	// dated back so the fetcher asks now instead of waiting for more announcements
 	_ = pm.blockFetcher.Notify(p.id, info.Hash, n, time.Now().Add(-time.Second), p.RequestOneHeader, p.RequestBodies)
 }

@@ -116,6 +116,7 @@ type heldBlock struct {
 	peer  string
 	block *types.Block
 	at    time.Time
+	asked time.Time // the last sidecar request for it
 }
 
 // setupSidecars wires the store into the protocol manager. It is called once, before Start.
@@ -324,9 +325,10 @@ func (pm *ProtocolManager) parkV06Block(peer string, block *types.Block) {
 		}
 		delete(pm.held.blocks, oldest)
 	}
-	pm.held.blocks[block.Hash()] = heldBlock{peer: peer, block: block, at: time.Now()}
+	now := time.Now()
+	pm.held.blocks[block.Hash()] = heldBlock{peer: peer, block: block, at: now, asked: now}
 	pm.held.mu.Unlock()
-	log.Debug("Parked v0.6 block until its sidecar settles", "number", block.Number(), "hash", block.Hash())
+	log.Info("Parked v0.6 block until its sidecar settles", "number", block.Number(), "hash", block.Hash(), "peer", peer)
 	pm.requestSidecar(peer, block.Header())
 	// the sidecar may have completed while the block was being checked
 	pm.resumeV06Block(block.Hash())
@@ -346,6 +348,7 @@ func (pm *ProtocolManager) resumeV06Block(hash common.Hash) {
 	pm.held.mu.Lock()
 	delete(pm.held.blocks, hash)
 	pm.held.mu.Unlock()
+	log.Info("Resumed v0.6 block with its sidecar", "number", b.block.Number(), "hash", hash, "waited", common.PrettyDuration(time.Since(b.at)))
 	pm.blockFetcher.Enqueue(b.peer, b.block)
 }
 
@@ -409,6 +412,51 @@ func (pm *ProtocolManager) sendBlockSidecar(p *peer, h *types.Header) {
 	for i, c := range chunks {
 		enc, err := (&pqsidecar.Frame{Epoch: epoch, Block: hash, Scheme: scheme, Index: uint16(i), Count: uint16(len(chunks)), Payload: c}).Encode()
 		if err != nil || writeRaw(p, pqsidecar.SidecarMsg, enc) != nil {
+			return
+		}
+	}
+}
+
+// heldRetry is how long a parked v0.6 block waits for an answer before its sidecar is asked of
+// every eth/111 peer again.
+const heldRetry = time.Second
+
+// retryHeldSidecars asks every eth/111 peer again for the sidecar of each block parked for
+// longer than heldRetry without it. Live 5150: a block parked behind an unanswered request
+// waited for the downloader, ~11 s, and its successor's leader missed its round.
+func (pm *ProtocolManager) retryHeldSidecars(now time.Time) {
+	var ask []*types.Header
+	pm.held.mu.Lock()
+	for h, b := range pm.held.blocks {
+		if now.Sub(b.asked) >= heldRetry {
+			b.asked = now
+			pm.held.blocks[h] = b
+			ask = append(ask, b.block.Header())
+		}
+	}
+	pm.held.mu.Unlock()
+	for _, h := range ask {
+		if _, ok := pm.sidecars.Sidecar(h); ok {
+			pm.resumeV06Block(h.Hash())
+			continue
+		}
+		log.Info("Asking all peers again for a parked v0.6 block's sidecar", "number", h.Number, "hash", h.Hash())
+		req := (&pqsidecar.GetSidecar{Epoch: pm.sidecars.Epoch(h.Number.Uint64()), Block: h.Hash()}).Encode()
+		for _, p := range pm.peers.v06Peers() {
+			_ = writeRaw(p, pqsidecar.GetSidecarMsg, req)
+		}
+	}
+}
+
+// heldRetryLoop runs retryHeldSidecars while the protocol manager runs.
+func (pm *ProtocolManager) heldRetryLoop() {
+	t := time.NewTicker(heldRetry / 2)
+	defer t.Stop()
+	for {
+		select {
+		case now := <-t.C:
+			pm.retryHeldSidecars(now)
+		case <-pm.quitSync:
 			return
 		}
 	}

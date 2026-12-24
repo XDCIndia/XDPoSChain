@@ -354,6 +354,7 @@ func (pm *ProtocolManager) Start(maxPeers int) {
 	go pm.txsyncLoop64() // TODO(karalabe): Legacy initial tx echange, drop with eth/64.
 	if pm.sidecars != nil {
 		go pm.sidecarPruneLoop()
+		go pm.heldRetryLoop()
 	}
 }
 
