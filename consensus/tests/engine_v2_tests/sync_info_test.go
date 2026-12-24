@@ -142,11 +142,9 @@ func TestVerifySyncInfoWithNewerQCAndBootstrapTC(t *testing.T) {
 // that actually carries signatures is still put through verifyTC in full. This pins that
 // boundary, so the exemption cannot be widened by sending a TC with a bogus signature set.
 //
-// The trade-off it also documents: a TC that would never be processed anyway - here one
-// staler than the one we hold - still invalidates the whole message, discarding a QC we do
-// need. Verifying only the certificate that is ahead of ours would avoid that, at the cost
-// of a broader change to the syncInfo path.
-func TestVerifySyncInfoStillVerifiesNonEmptyTC(t *testing.T) {
+// A refused TC does not discard a verified QC that is newer than ours: the QC counts and the
+// TC is replaced by our own (xOneRS 4847adb9).
+func TestVerifySyncInfoNewerQCSurvivesRefusedTC(t *testing.T) {
 	blockchain, _, currentBlock, _, _, _ := PrepareXDCTestBlockChainForV2Engine(t, 905, params.TestXDPoSMockChainConfig, nil)
 	engineV2 := blockchain.Engine().(*XDPoS.XDPoS).EngineV2
 
@@ -180,6 +178,17 @@ func TestVerifySyncInfoStillVerifiesNonEmptyTC(t *testing.T) {
 	}
 
 	verified, err := engineV2.VerifySyncInfoMessage(blockchain, syncInfoMsg)
+	// The TC is verified and refused, and the verified newer QC still counts (xOneRS 4847adb9):
+	// the refused TC is replaced by this node's own.
+	assert.Nil(t, err)
+	assert.True(t, verified)
+	assert.Equal(t, ourTC, syncInfoMsg.HighestTimeoutCert, "the refused TC must not be processed")
+
+	// Not newer than our QC: the refused TC refuses the message.
+	syncInfoMsg = &types.SyncInfo{HighestQuorumCert: older.QuorumCert, HighestTimeoutCert: &types.TimeoutCert{
+		Round: types.Round(6), GapNumber: 0, Signatures: staleTC.Signatures,
+	}}
+	verified, err = engineV2.VerifySyncInfoMessage(blockchain, syncInfoMsg)
 	assert.NotNil(t, err, "a TC carrying signatures must still be verified, not exempted")
 	assert.False(t, verified)
 }
@@ -353,4 +362,26 @@ func TestVerifySyncInfoIfTcUseDifferentEpoch(t *testing.T) {
 	verified, err := x.VerifySyncInfoMessage(blockchain, syncInfoMsg)
 	assert.True(t, verified)
 	assert.Nil(t, err)
+}
+
+// A signed QC replaces the unsigned QC of the same block (a QC read from a v0.6 header
+// whose sidecar was not read): a proposer never seals on a QC without signatures.
+func TestProcessQCSignedReplacesUnsigned(t *testing.T) {
+	blockchain, _, currentBlock, _, _, _ := PrepareXDCTestBlockChainForV2Engine(t, 905, params.TestXDPoSMockChainConfig, nil)
+	engineV2 := blockchain.Engine().(*XDPoS.XDPoS).EngineV2
+	var extra types.ExtraFields_v2
+	if err := utils.DecodeBytesExtraFields(currentBlock.Extra(), &extra); err != nil {
+		t.Fatal(err)
+	}
+	signed := extra.QuorumCert
+	if len(signed.Signatures) == 0 {
+		t.Fatal("fixture QC has no signatures")
+	}
+	unsigned := &types.QuorumCert{ProposedBlockInfo: signed.ProposedBlockInfo, GapNumber: signed.GapNumber}
+	engineV2.SetPropertiesFaker(unsigned, &types.TimeoutCert{Signatures: []types.Signature{}})
+	if err := engineV2.SyncInfoHandler(blockchain, &types.SyncInfo{HighestQuorumCert: signed, HighestTimeoutCert: &types.TimeoutCert{Signatures: []types.Signature{}}}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, highest, _, _, _ := engineV2.GetPropertiesFaker()
+	assert.Equal(t, len(signed.Signatures), len(highest.Signatures), "the signed QC did not replace the unsigned one")
 }

@@ -749,7 +749,11 @@ func (x *XDPoS_v2) VerifySyncInfoMessage(chain consensus.ChainReader, syncInfo *
 		err = x.verifyTC(chain, syncInfo.HighestTimeoutCert)
 		if err != nil {
 			log.Warn("[VerifySyncInfoMessage] SyncInfo message verification failed due to TC", "gapNum", syncInfo.HighestTimeoutCert.GapNumber, "round", syncInfo.HighestTimeoutCert.Round, "error", err)
-			return false, err
+			if syncInfo.HighestQuorumCert.ProposedBlockInfo.Round <= x.highestQuorumCert.ProposedBlockInfo.Round {
+				return false, err
+			}
+			// The verified newer QC still counts: the TC is replaced by this node's own.
+			syncInfo.HighestTimeoutCert = x.highestTimeoutCert
 		}
 	} else {
 		log.Debug("[VerifySyncInfoMessage] Detected blank TC, sender has no TC yet (fresh restart or new chain), skipping TC verification", "qcRound", syncInfo.HighestQuorumCert.ProposedBlockInfo.Round, "qcNumber", syncInfo.HighestQuorumCert.ProposedBlockInfo.Number, "qcHash", syncInfo.HighestQuorumCert.ProposedBlockInfo.Hash)
@@ -1106,8 +1110,10 @@ func (x *XDPoS_v2) verifyQC(blockChainReader consensus.ChainReader, quorumCert *
 // Update local QC variables including highestQC & lockQuorumCert, as well as commit the blocks that satisfy the algorithm requirements
 func (x *XDPoS_v2) processQC(blockChainReader consensus.ChainReader, incomingQuorumCert *types.QuorumCert) error {
 	log.Trace("[processQC][Before]", "HighQC", x.highestQuorumCert)
-	// 1. Update HighestQC
-	if incomingQuorumCert.ProposedBlockInfo.Round > x.highestQuorumCert.ProposedBlockInfo.Round {
+	// 1. Update HighestQC; a signed QC replaces an unsigned one of its round (the QC of a v0.6
+	// header carries no signatures when its sidecar is not read)
+	if in, cur := incomingQuorumCert, x.highestQuorumCert; in.ProposedBlockInfo.Round > cur.ProposedBlockInfo.Round ||
+		(in.ProposedBlockInfo.Round == cur.ProposedBlockInfo.Round && in.ProposedBlockInfo.Hash == cur.ProposedBlockInfo.Hash && len(cur.Signatures) == 0 && len(in.Signatures) > 0) {
 		log.Debug("[processQC] update x.highestQuorumCert", "blockNum", incomingQuorumCert.ProposedBlockInfo.Number, "round", incomingQuorumCert.ProposedBlockInfo.Round, "hash", incomingQuorumCert.ProposedBlockInfo.Hash)
 		x.highestQuorumCert = incomingQuorumCert
 	}
