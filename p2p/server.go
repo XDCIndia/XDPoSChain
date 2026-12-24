@@ -951,11 +951,24 @@ func (srv *Server) checkInboundConn(remoteIP net.IP) error {
 	// Reject Internet peers that try too often.
 	now := srv.clock.Now()
 	srv.inboundHistory.expire(now, nil)
-	if !netutil.IsLAN(remoteIP) && srv.inboundHistory.contains(remoteIP.String()) {
+	// A static or trusted peer (a masternode reconnecting after a restart) is not throttled.
+	if !netutil.IsLAN(remoteIP) && !srv.knownPeerIP(remoteIP) && srv.inboundHistory.contains(remoteIP.String()) {
 		return fmt.Errorf("too many attempts")
 	}
 	srv.inboundHistory.add(remoteIP.String(), now.Add(inboundThrottleTime))
 	return nil
+}
+
+// knownPeerIP reports whether ip is the address of a configured static or trusted node.
+func (srv *Server) knownPeerIP(ip net.IP) bool {
+	for _, list := range [][]*enode.Node{srv.StaticNodes, srv.TrustedNodes} {
+		for _, n := range list {
+			if n != nil && n.IP().Equal(ip) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SetupConn runs the handshakes and attempts to add the connection

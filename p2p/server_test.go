@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/XinFinOrg/XDPoSChain/common/mclock"
 	"github.com/XinFinOrg/XDPoSChain/crypto"
 	"github.com/XinFinOrg/XDPoSChain/internal/testlog"
 	"github.com/XinFinOrg/XDPoSChain/log"
@@ -678,5 +679,24 @@ func syncAddPeer(srv *Server, node *enode.Node) bool {
 		case <-timeout:
 			return false
 		}
+	}
+}
+
+// A static or trusted node's address is not throttled: a masternode that restarts reconnects
+// at once. Others are.
+func TestServerInboundThrottleSkipsStaticPeers(t *testing.T) {
+	key := newkey()
+	static := enode.NewV4(&key.PublicKey, net.ParseIP("1.2.3.4"), 30303, 30303)
+	srv := &Server{Config: Config{StaticNodes: []*enode.Node{static}, clock: new(mclock.Simulated)}}
+	for i := 0; i < 2; i++ {
+		if err := srv.checkInboundConn(net.ParseIP("1.2.3.4")); err != nil {
+			t.Fatalf("static peer attempt %d throttled: %v", i, err)
+		}
+	}
+	if err := srv.checkInboundConn(net.ParseIP("5.6.7.8")); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.checkInboundConn(net.ParseIP("5.6.7.8")); err == nil {
+		t.Fatal("second attempt of an unknown address not throttled")
 	}
 }
