@@ -256,6 +256,9 @@ func init() {
 	}
 }
 
+// stakingRetry is how often a node that does not stake yet checks again.
+const stakingRetry = 5 * time.Second
+
 func main() {
 	if err := app.Run(os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -353,19 +356,36 @@ func startNode(ctx *cli.Context, stack *node.Node, backend ethapi.Backend, cfg X
 	}
 	if engine, ok := ethBackend.Engine().(*XDPoS.XDPoS); ok {
 		go func() {
+			// The PQ signer and the safety record are loaded at once, whatever the sync
+			// state: a node that starts behind the head is ready when it catches up.
+			if err := ethBackend.PreparePQSigner(); err != nil {
+				utils.Fatalf("Failed to load the post-quantum signer: %v", err)
+			}
 			started := false
-			ok := false
-			var err error
-			// Skip masternode validation while syncing: IsAuthorisedAddress would
-			// query a snapshot for an unsynced head (failing/noisy and pointlessly
-			// expensive). Staking is (re)evaluated on the first checkpoint after sync.
-			if !ethBackend.Downloader().Synchronising() {
-				ok, err = ethBackend.ValidateMasternode()
+			// reconcile starts or stops staking by the masternode list at the head. While
+			// syncing, IsAuthorisedAddress would query a snapshot for an unsynced head, so it
+			// is skipped and the staking state is left alone: an unknown result must not be
+			// read as "not a masternode".
+			reconcile := func() {
+				if ethBackend.Downloader().Synchronising() {
+					return
+				}
+				ok, err := ethBackend.ValidateMasternode()
 				if err != nil {
 					utils.Fatalf("Can't verify masternode permission: %v", err)
 				}
-			}
-			if ok {
+				if !ok {
+					if started {
+						log.Info("Only masternode can propose and verify blocks. Cancelling staking on this node...")
+						ethBackend.StopStaking()
+						started = false
+						log.Info("Cancelled mining mode!!!")
+					}
+					return
+				}
+				if started {
+					return
+				}
 				log.Info("Masternode found. Enabling staking mode...")
 				// Use a reduced number of threads if requested
 				if threads := ctx.Int(utils.MinerThreadsFlag.Name); threads > 0 {
@@ -382,51 +402,23 @@ func startNode(ctx *cli.Context, stack *node.Node, backend ethapi.Backend, cfg X
 				started = true
 				log.Info("Enabled staking node!!!")
 			}
-			// core.CheckpointCh is deliberately never closed: it is a package level
-			// channel other goroutines send on - the block import paths and
-			// miner/worker.go - and this loop is its only reader, so a close here could
-			// only race a send. It lives as long as the process.
-			for range core.CheckpointCh {
-				log.Info("Checkpoint!!! It's time to reconcile node's state...")
-				log.Info("Update consensus parameters")
-				chain := ethBackend.BlockChain()
-				engine.UpdateParams(chain.CurrentHeader())
-
-				// While syncing, skip masternode validation (IsAuthorisedAddress ->
-				// GetSnapshot on the just-imported head). The signals coalesce, so receiving is all
-				// this loop has to do, and the staking state is left alone: an unknown result must
-				// not be read as "not a masternode".
-				if ethBackend.Downloader().Synchronising() {
-					continue
-				}
-				ok, err = ethBackend.ValidateMasternode()
-				if err != nil {
-					utils.Fatalf("Can't verify masternode permission: %v", err)
-				}
-
-				if !ok {
-					if started {
-						log.Info("Only masternode can propose and verify blocks. Cancelling staking on this node...")
-						ethBackend.StopStaking()
-						started = false
-						log.Info("Cancelled mining mode!!!")
+			reconcile()
+			// A node that was syncing at start is checked again every few seconds until it
+			// stakes, not only at the next checkpoint. core.CheckpointCh is deliberately
+			// never closed: other goroutines send on it and this loop is its only reader.
+			retry := time.NewTicker(stakingRetry)
+			defer retry.Stop()
+			for {
+				select {
+				case <-core.CheckpointCh:
+					log.Info("Checkpoint!!! It's time to reconcile node's state...")
+					log.Info("Update consensus parameters")
+					engine.UpdateParams(ethBackend.BlockChain().CurrentHeader())
+					reconcile()
+				case <-retry.C:
+					if !started {
+						reconcile()
 					}
-				} else if !started {
-					log.Info("Masternode found. Enabling staking mode...")
-					// Use a reduced number of threads if requested
-					if threads := ctx.Int(utils.MinerThreadsFlag.Name); threads > 0 {
-						type threaded interface {
-							SetThreads(threads int)
-						}
-						if th, ok := ethBackend.Engine().(threaded); ok {
-							th.SetThreads(threads)
-						}
-					}
-					if err := ethBackend.StartStaking(true); err != nil {
-						utils.Fatalf("Failed to start staking: %v", err)
-					}
-					started = true
-					log.Info("Enabled staking node!!!")
 				}
 			}
 		}()

@@ -1018,7 +1018,12 @@ func (x *XDPoS_v2) verifyQC(blockChainReader consensus.ChainReader, quorumCert *
 		}
 	}
 	if err != nil {
-		log.Error("[verifyQC] Error when getting epoch switch Info to verify QC", "Error", err)
+		if fromPeer && quorumCert.ProposedBlockInfo.Number.Cmp(blockChainReader.CurrentHeader().Number) > 0 {
+			// catching up: a QC far above the head waits for the sync, which brings its block
+			log.Debug("[verifyQC] QC block above the head is not imported yet", "number", quorumCert.ProposedBlockInfo.Number, "err", err)
+		} else {
+			log.Error("[verifyQC] Error when getting epoch switch Info to verify QC", "Error", err)
+		}
 		return errors.New("fail to verify QC due to failure in getting epoch switch info")
 	}
 
@@ -1407,7 +1412,10 @@ func (x *XDPoS_v2) GetPreviousPenaltyByHash(chain consensus.ChainReader, hash co
 
 func (x *XDPoS_v2) FindParentBlockToAssign(chain consensus.ChainReader) *types.Block {
 	parent := chain.GetBlock(x.highestQuorumCert.ProposedBlockInfo.Hash, x.highestQuorumCert.ProposedBlockInfo.Number.Uint64())
-	if parent == nil {
+	if parent == nil && x.highestQuorumCert.ProposedBlockInfo.Number.Cmp(chain.CurrentHeader().Number) > 0 {
+		// catching up: the QC block is above the head and is imported shortly
+		log.Debug("[FindParentBlockToAssign] the highest QC block is not imported yet", "number", x.highestQuorumCert.ProposedBlockInfo.Number)
+	} else if parent == nil {
 		log.Warn("[FindParentBlockToAssign] Can not find parent block from highestQC proposedBlockInfo", "x.highestQuorumCert.ProposedBlockInfo.Hash", x.highestQuorumCert.ProposedBlockInfo.Hash, "x.highestQuorumCert.ProposedBlockInfo.Number", x.highestQuorumCert.ProposedBlockInfo.Number.Uint64())
 	}
 	return parent

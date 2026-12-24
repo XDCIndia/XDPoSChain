@@ -12,8 +12,10 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/accounts/pqkeystore"
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/consensus"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/engines/engine_v2"
 	"github.com/XinFinOrg/XDPoSChain/crypto/pqsig"
+	"github.com/XinFinOrg/XDPoSChain/eth/ethconfig"
 	"github.com/XinFinOrg/XDPoSChain/params"
 )
 
@@ -142,5 +144,36 @@ func TestSafetyFloorStartupLine(t *testing.T) {
 	defer r.Close()
 	if want := "safety floor: min-round=0, loaded voted=500, timeout=501, seal=500"; line != want {
 		t.Fatalf("after restart: line %q, want %q", line, want)
+	}
+}
+
+// The PQ signer and the safety record are loaded without any chain or sync state (live 5150:
+// a node that started behind the head never reached them), once: a second call (StartStaking
+// after the startup load) neither reloads the key nor reopens the locked record.
+func TestPreparePQSignerWithoutSync(t *testing.T) {
+	v2 := &engine_v2.XDPoS_v2{}
+	e := &Ethereum{
+		config:     &ethconfig.Config{PQKeyFile: writePQKeyFile(t, "right"), PQPassword: "right", SafetyMinRound: 7},
+		engine:     &XDPoS.XDPoS{EngineV2: v2},
+		etherbase:  common.HexToAddress("0x01"),
+		safetyPath: filepath.Join(t.TempDir(), "pq-safety.rec"),
+	}
+	cfg := &params.ChainConfig{PQConsensusBlock: big.NewInt(630)}
+	for i := 0; i < 2; i++ {
+		if err := e.preparePQSigner(cfg); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	if !e.pqReady || e.safety == nil {
+		t.Fatal("the PQ signer or the safety record is not loaded")
+	}
+	defer e.safety.Close()
+	if vote, _ := e.safety.Floor(); vote != 7 {
+		t.Fatalf("the --safety.min-round floor is %d, want 7", vote)
+	}
+	// a follower (no --pq.keyfile) loads nothing and does not fail
+	f := &Ethereum{config: &ethconfig.Config{}, engine: &XDPoS.XDPoS{EngineV2: &engine_v2.XDPoS_v2{}}}
+	if err := f.preparePQSigner(cfg); err != nil || f.safety != nil {
+		t.Fatalf("follower: %v", err)
 	}
 }

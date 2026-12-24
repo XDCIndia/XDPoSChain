@@ -691,6 +691,10 @@ func (b *EthAPIBackend) ValidateMasternode() (bool, error) {
 	return b.eth.ValidateMasternode()
 }
 
+func (b *EthAPIBackend) PreparePQSigner() error {
+	return b.eth.PreparePQSigner()
+}
+
 func (b *EthAPIBackend) StartStaking(local bool) error {
 	return b.eth.StartStaking(local)
 }

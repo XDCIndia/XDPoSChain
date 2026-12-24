@@ -88,6 +88,8 @@ type Ethereum struct {
 	protocolManager *ProtocolManager
 
 	// Post-quantum validator: the anti-double-signing safety record, opened by StartStaking.
+	pqMu       sync.Mutex // PreparePQSigner
+	pqReady    bool       // the PQ signer is loaded into the engine
 	safetyPath string
 	safety     *engine_v2.SafetyRecord
 
@@ -640,6 +642,51 @@ func (e *Ethereum) ValidateMasternode() (bool, error) {
 	return true, nil
 }
 
+// PreparePQSigner loads, once, the post-quantum signer (--pq.keyfile) into the engine and
+// opens the anti-double-signing safety record, logging both, before any vote, timeout or
+// seal path can run. It does not depend on the sync state, so a node that starts behind
+// the head is ready when it catches up. Nothing to do without --pq.keyfile (a follower);
+// StartStaking refuses that on a post-quantum chain.
+func (e *Ethereum) PreparePQSigner() error {
+	return e.preparePQSigner(e.blockchain.Config())
+}
+
+func (e *Ethereum) preparePQSigner(cfg *params.ChainConfig) error {
+	e.pqMu.Lock()
+	defer e.pqMu.Unlock()
+	x, ok := e.engine.(*XDPoS.XDPoS)
+	if !ok || x.EngineV2 == nil || e.config.PQKeyFile == "" {
+		return nil
+	}
+	pqChain := cfg.PQConsensusBlock != nil
+	if !e.pqReady {
+		eb, err := e.Etherbase()
+		if err != nil {
+			return fmt.Errorf("etherbase missing: %v", err)
+		}
+		if err := e.setPQSigner(x.EngineV2, eb, e.config.PQKeyFile, e.config.PQPassword); err != nil {
+			if pqChain {
+				return fmt.Errorf("%w: %v", ErrPQSigner, err)
+			}
+			log.Error("PQ signer not loaded: this node will produce classical seals only", "err", err)
+		} else {
+			e.pqReady = true
+		}
+	}
+	// The safety record is written and synced before any vote, timeout or seal is
+	// signed; a restart reads it back, so the node never signs twice in a round.
+	if pqChain && e.safety == nil {
+		r, line, err := openSafetyRecord(e.safetyPath, e.config.SafetyMinRound)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrPQSigner, err)
+		}
+		log.Info(line, "path", e.safetyPath)
+		e.safety = r
+		x.EngineV2.SetSafetyRecord(r)
+	}
+	return nil
+}
+
 func (e *Ethereum) StartStaking(local bool) error {
 	eb, err := e.Etherbase()
 	if err != nil {
@@ -654,35 +701,21 @@ func (e *Ethereum) StartStaking(local bool) error {
 		}
 
 		// On a chain with pqConsensusBlock a node that cannot sign hybrid messages must
-		// not stake: load and check the PQ signer before the engine is authorized, and
-		// return an error (the caller exits) if it is missing, unusable or mismatched.
-		pqChain := e.blockchain.Config().PQConsensusBlock != nil
+		// not stake: the PQ signer and the safety record are loaded (PreparePQSigner, also
+		// run at startup whatever the sync state) and checked against the registry before
+		// the engine is authorized, and an error (the caller exits) stops it otherwise.
 		if err := requirePQKeyFile(e.blockchain.Config(), e.config.PQKeyFile); err != nil {
 			return err
 		}
-		if kf := e.config.PQKeyFile; kf != "" && XDPoS.EngineV2 != nil {
-			if err2 := e.setPQSigner(XDPoS.EngineV2, eb, kf, e.config.PQPassword); err2 != nil {
-				if pqChain {
-					return fmt.Errorf("%w: %v", ErrPQSigner, err2)
-				}
-				log.Error("PQ signer not loaded: this node will produce classical seals only", "err", err2)
-			} else if pqChain {
-				if err3 := checkPQRegistry(XDPoS.EngineV2, e.blockchain, eb); err3 != nil {
-					XDPoS.EngineV2.AuthorizePQ(nil, nil)
-					return err3
-				}
-			}
+		if err := e.PreparePQSigner(); err != nil {
+			return err
 		}
-		// The safety record is written and synced before any vote, timeout or seal is
-		// signed; a restart reads it back, so the node never signs twice in a round.
-		if pqChain && XDPoS.EngineV2 != nil && e.safety == nil {
-			r, line, err := openSafetyRecord(e.safetyPath, e.config.SafetyMinRound)
-			if err != nil {
-				return fmt.Errorf("%w: %v", ErrPQSigner, err)
+		if e.pqReady && XDPoS.EngineV2 != nil && e.blockchain.Config().PQConsensusBlock != nil {
+			if err3 := checkPQRegistry(XDPoS.EngineV2, e.blockchain, eb); err3 != nil {
+				XDPoS.EngineV2.AuthorizePQ(nil, nil)
+				e.pqReady = false
+				return err3
 			}
-			log.Info(line, "path", e.safetyPath)
-			e.safety = r
-			XDPoS.EngineV2.SetSafetyRecord(r)
 		}
 		XDPoS.Authorize(eb, wallet.SignHash)
 	}
