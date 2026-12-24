@@ -56,16 +56,17 @@ type pqGossip struct {
 	bodies *lru.Cache[common.Hash, gossipBody]
 	certs  *lru.Cache[common.Hash, []byte] // QC and TC payloads by certificate hash
 
-	mu      sync.Mutex
-	lastTC  common.Hash // the last TC whose sidecar was sent
-	fetches map[common.Hash]voteFetch
-	refs    []pendingRef
-	reqID   uint64
+	mu        sync.Mutex
+	lastTC    common.Hash // the last TC whose sidecar was sent
+	lastFetch common.Hash // the last certified block fetched (logged once)
+	fetches   map[common.Hash]voteFetch
+	refs      []pendingRef
+	reqID     uint64
 }
 
 func newPQGossip() *pqGossip {
 	return &pqGossip{
-		own: func() (*types.QuorumCert, *types.TimeoutCert) { return nil, nil },
+		own:     func() (*types.QuorumCert, *types.TimeoutCert) { return nil, nil },
 		bodies:  lru.NewCache[common.Hash, gossipBody](gossipBodies),
 		certs:   lru.NewCache[common.Hash, []byte](gossipCerts),
 		fetches: map[common.Hash]voteFetch{},
@@ -470,7 +471,15 @@ func (pm *ProtocolManager) fetchCertified(p *peer, info *types.BlockInfo) {
 	if head == nil || n <= head.Number.Uint64() || n > head.Number.Uint64()+maxCertifiedFetch || pm.blockchain.HasBlock(info.Hash, n) {
 		return
 	}
-	log.Info("Fetching a certified block not held", "number", n, "hash", info.Hash, "peer", p.id)
+	if g := pm.gossip; g != nil {
+		g.mu.Lock()
+		first := g.lastFetch != info.Hash
+		g.lastFetch = info.Hash
+		g.mu.Unlock()
+		if first { // once per block: every vote of it asks, the fetcher keeps one fetch
+			log.Info("Fetching a certified block not held", "number", n, "hash", info.Hash, "peer", p.id)
+		}
+	}
 	// dated back so the fetcher asks now instead of waiting for more announcements
 	_ = pm.blockFetcher.Notify(p.id, info.Hash, n, time.Now().Add(-time.Second), p.RequestOneHeader, p.RequestBodies)
 }

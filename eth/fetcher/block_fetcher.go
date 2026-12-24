@@ -731,7 +731,19 @@ func (f *BlockFetcher) insert(peer string, block *types.Block) {
 	// Run the import on a new thread
 	log.Debug("Importing propagated block", "peer", peer, "number", block.Number(), "hash", hash)
 	go func() {
-		defer func() { f.done <- hash }()
+		park := false
+		defer func() {
+			if park {
+				f.knowns.Remove(hash) // the resumed block must be taken again
+			}
+			f.done <- hash
+			// Parked only once the fetcher forgot the block: a sidecar that is already held
+			// resumes it at once, and a re-enqueue of a block still marked known or queued was
+			// dropped (live 5150: the block then waited ~2 s for the downloader).
+			if park {
+				f.parkV06(peer, block)
+			}
+		}()
 
 		// If the parent's unknown, abort insertion
 		parent := f.getBlock(block.ParentHash())
@@ -745,9 +757,7 @@ func (f *BlockFetcher) insert(peer string, block *types.Block) {
 		if errors.Is(err, consensus.ErrSidecarMissing) {
 			// A v0.6 block that came before its consensus sidecar: not the peer's fault. It
 			// is parked until the sidecar settles and then enqueued again.
-			if f.parkV06 != nil {
-				f.parkV06(peer, block)
-			}
+			park = f.parkV06 != nil
 			return
 		}
 		// Quickly validate the header and propagate the block if it passes

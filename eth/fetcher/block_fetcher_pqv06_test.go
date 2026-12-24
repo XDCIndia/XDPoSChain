@@ -2,10 +2,12 @@ package fetcher
 
 import (
 	"math/big"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
+	"github.com/XinFinOrg/XDPoSChain/consensus"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/params"
 	"github.com/XinFinOrg/XDPoSChain/rlp"
@@ -58,5 +60,41 @@ func TestEpochProofBlockNotShortCircuited(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("import timeout")
+	}
+}
+
+// Live 5150: a v0.6 block that came a moment before its sidecar was parked and resumed at once
+// (the sidecar was already there), but the re-enqueue reached the fetcher while the block was
+// still marked queued, was dropped, and the block waited ~2 s for the downloader. A parked
+// block resumed at once is imported.
+func TestParkedBlockResumedAtOnceIsImported(t *testing.T) {
+	h := &types.Header{
+		ParentHash: genesis.Hash(), Number: big.NewInt(1), GasLimit: params.GenesisGasLimit,
+		TxHash: types.EmptyRootHash, UncleHash: types.EmptyUncleHash, ReceiptHash: types.EmptyRootHash,
+		Root: genesis.Root(), Difficulty: big.NewInt(1),
+	}
+	block := types.NewBlockWithHeader(h)
+	tester := newTester()
+	var sidecarHeld atomic.Bool
+	tester.fetcher.verifyHeader = func(*types.Header) error {
+		if !sidecarHeld.Load() {
+			return consensus.ErrSidecarMissing
+		}
+		return nil
+	}
+	tester.fetcher.SetSidecarParking(func(peer string, b *types.Block) {
+		sidecarHeld.Store(true) // the sidecar settled meanwhile: resumed at once
+		tester.fetcher.Enqueue(peer, b)
+	})
+	imported := make(chan *types.Block, 1)
+	tester.fetcher.signHook = func(b *types.Block) error {
+		imported <- b
+		return nil
+	}
+	tester.fetcher.Enqueue("valid", block)
+	select {
+	case <-imported:
+	case <-time.After(time.Second):
+		t.Fatal("the resumed block was not imported")
 	}
 }
