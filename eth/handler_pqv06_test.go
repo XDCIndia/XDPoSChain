@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/pqsidecar"
@@ -274,5 +275,40 @@ func TestPQV06SidecarStoreFullEvictsSettled(t *testing.T) {
 	}
 	if _, _, ok := src.Store.Get(19, mid); !ok {
 		t.Fatal("newer settled sidecar evicted")
+	}
+}
+
+// The own sidecar of a mined v0.6 block goes to an eth/110 or eth/111 peer before the block.
+func TestPQV06OwnSidecarSentWithBlock(t *testing.T) {
+	pm := newV06TestManager(t)
+	p, app := pipePeer(t, xdc111)
+	sigs := [][]byte{bytes.Repeat([]byte{1}, 100)}
+	seal := bytes.Repeat([]byte{2}, 100)
+	bm, _ := types.NewSignerBitmap([]int{0})
+	x3 := &types.ExtraFields_v3{Round: 5, QuorumCert: types.QuorumCertV3{ProposedBlockInfo: types.BlockInfo{Number: big.NewInt(1799)}, Bitmap: bm, SigsRoot: pqsidecar.SigsRoot(sigs, seal)}}
+	extra, _ := x3.EncodeToBytes()
+	sh := pqsidecar.SealHash(seal)
+	h := &types.Header{Number: big.NewInt(1800), Difficulty: common.Big1, BaseFee: common.Big1, Extra: extra, Validator: sh[:]}
+	h.SetEpochProofHash(&common.Hash{})
+	enc, _ := (&pqsidecar.Payload{BlockHash: h.Hash(), QCSigs: sigs, Seal: seal}).Encode()
+	if _, err := pm.sidecars.Store.Insert("", 20, h.Hash(), 1, 0, 1, enc); err != nil {
+		t.Fatal(err)
+	}
+	go pm.sendBlockSidecar(p, h)
+	msg, err := app.ReadMsg()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(msg.Payload)
+	f, err := pqsidecar.DecodeFrame(body)
+	if msg.Code != pqsidecar.SidecarMsg || err != nil || f.Block != h.Hash() || !bytes.Equal(f.Payload, enc) {
+		t.Fatalf("own sidecar frame: code %#x err %v", msg.Code, err)
+	}
+	// nothing to an xdc100 peer
+	old, oldApp := pipePeer(t, xdc100)
+	pm.sendBlockSidecar(old, h)
+	go func() { time.Sleep(100 * time.Millisecond); oldApp.Close() }()
+	if _, err := oldApp.ReadMsg(); err == nil {
+		t.Fatal("sidecar sent to an xdc100 peer")
 	}
 }

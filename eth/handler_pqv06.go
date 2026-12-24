@@ -382,3 +382,26 @@ func (pm *ProtocolManager) awaitSidecars(headers []*types.Header) {
 		}
 	}
 }
+
+// sendBlockSidecar sends the sidecar of the v0.6 block h to p before the block itself (the
+// own sidecar of a mined block, or the settled one of a relayed block); nothing for another
+// block or a session below eth/110.
+func (pm *ProtocolManager) sendBlockSidecar(p *peer, h *types.Header) {
+	if pm.sidecars == nil || !p.pqWire() || len(h.Extra) == 0 || h.Extra[0] != types.ExtraV3Version {
+		return
+	}
+	if _, ok := pm.sidecars.Sidecar(h); !ok { // settles the own sidecar against its header
+		return
+	}
+	epoch, hash := pm.sidecars.Epoch(h.Number.Uint64()), h.Hash()
+	scheme, chunks, ok := pm.sidecars.Store.Chunks(epoch, hash)
+	if !ok {
+		return
+	}
+	for i, c := range chunks {
+		enc, err := (&pqsidecar.Frame{Epoch: epoch, Block: hash, Scheme: scheme, Index: uint16(i), Count: uint16(len(chunks)), Payload: c}).Encode()
+		if err != nil || writeRaw(p, pqsidecar.SidecarMsg, enc) != nil {
+			return
+		}
+	}
+}
