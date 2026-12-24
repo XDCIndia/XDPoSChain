@@ -11,6 +11,7 @@ package eth
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -208,6 +209,12 @@ func (pm *ProtocolManager) handleSidecarFrame(p *peer, msg p2p.Msg) error {
 		return errResp(ErrDecode, "sidecar frame: %v", err)
 	}
 	complete, err := pm.sidecars.Store.Insert(p.id, f.Epoch, f.Block, f.Scheme, f.Index, f.Count, f.Payload)
+	if errors.Is(err, pqsidecar.ErrStoreFull) || errors.Is(err, pqsidecar.ErrBudgetExceeded) {
+		// A full store of settled sidecars must not wedge import: drop the oldest and retry.
+		if pm.sidecars.Store.EvictOldestSettled(f.Block, len(f.Payload)) > 0 {
+			complete, err = pm.sidecars.Store.Insert(p.id, f.Epoch, f.Block, f.Scheme, f.Index, f.Count, f.Payload)
+		}
+	}
 	if err != nil {
 		p.Log().Trace("Sidecar chunk refused", "epoch", f.Epoch, "block", f.Block, "err", err)
 		return nil
