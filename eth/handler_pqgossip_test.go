@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/pqsidecar"
@@ -142,5 +143,23 @@ func TestPQSyncInfoRef(t *testing.T) {
 	tc := &types.TimeoutCert{Round: 42, GapNumber: 45, Signatures: []types.Signature{{3}, {5}}}
 	if _, ok := pm.gossip.cert(pqsidecar.CertTC, pqsidecar.TCHash(tc)); !ok {
 		t.Fatal("the TC of a TC sidecar is not held by its certificate hash")
+	}
+}
+
+// A full table of fetches that timed out does not stop a new announcement from being fetched.
+func TestPQVoteFetchTableExpires(t *testing.T) {
+	pm := gossipManager(t)
+	p, app := pipePeer(t, xdc111)
+	old := time.Now().Add(-time.Minute)
+	for i := 0; i < gossipFetches; i++ {
+		pm.gossip.fetches[common.BigToHash(big.NewInt(int64(i+1)))] = voteFetch{peer: "x", at: old}
+	}
+	ann, _ := rlp.EncodeToBytes(&voteAnnounce{Code: TimeoutMsg, Round: 5, Digest: common.Hash{0xdd}})
+	send(t, app, pqsidecar.VoteAnnounceMsg, ann)
+	if code, _ := handleAndRead(t, pm, p, app); code != pqsidecar.GetVoteMsg {
+		t.Fatalf("announcement answered with code %#x", code)
+	}
+	if len(pm.gossip.fetches) != 1 {
+		t.Fatalf("%d fetches left, want the new one", len(pm.gossip.fetches))
 	}
 }

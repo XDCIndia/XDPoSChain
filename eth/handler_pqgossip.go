@@ -171,6 +171,13 @@ func (pm *ProtocolManager) handleVoteGossip(p *peer, msg p2p.Msg) error {
 		}
 		now := time.Now()
 		g.mu.Lock()
+		if len(g.fetches) >= gossipFetches {
+			for d, f := range g.fetches { // fetches that timed out leave the table
+				if now.Sub(f.at) > gossipFetchAfter {
+					delete(g.fetches, d)
+				}
+			}
+		}
 		f, asked := g.fetches[a.Digest]
 		// ponytail: no alternate list; a fetch not answered in time goes to the next announcer
 		ask := (!asked || now.Sub(f.at) > gossipFetchAfter) && (asked || len(g.fetches) < gossipFetches)
