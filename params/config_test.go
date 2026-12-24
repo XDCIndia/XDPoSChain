@@ -1700,9 +1700,10 @@ func TestActiveForksLegacyMirrorMatchesActiveForks(t *testing.T) {
 	// TIPXDCXReceiverDisableBlock only gates TIPXDCXReceiver without
 	// contributing one; that nets +1. XDPoSV2 is driven by XDPoS.V2 rather than
 	// a top-level field, making the total len(chainConfigForkBlockFields) + 2.
-	// The two PQ registry upgrade rows and the post-freeze onboarding row are
-	// one-block state changes, not active forks, and contribute no name.
-	wantNames := len(chainConfigForkBlockFields) + 2 - 3
+	// The two PQ registry upgrade rows, the post-freeze onboarding row and the
+	// devnet treasury funding row are one-block state changes, not active
+	// forks, and contribute no name.
+	wantNames := len(chainConfigForkBlockFields) + 2 - 4
 	assert.Len(t, covered, wantNames, "the two runs must cover every fork name")
 
 	// Pinning the symmetric difference pins which names each run contributes:

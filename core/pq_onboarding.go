@@ -5,6 +5,7 @@ import (
 	"math/big"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
+	"github.com/XinFinOrg/XDPoSChain/core/tracing"
 	"github.com/XinFinOrg/XDPoSChain/core/vm"
 	"github.com/XinFinOrg/XDPoSChain/params"
 )
@@ -72,4 +73,19 @@ func ApplyPQPostFreezeOnboarding(config *params.ChainConfig, statedb vm.StateDB,
 			statedb.SetState(PQV05RegistryAddress, slot, next)
 		}
 	}
+}
+
+// ApplyPQDevnetTreasuryFund runs the pqDevnetTreasuryFundBlock row, after the
+// onboarding row and before the first transaction: it moves the configured
+// amount from the treasury to the PQ frame account, so total supply is
+// unchanged. A treasury that cannot pay the full amount leaves both balances as
+// they are (reference: xOneRS xone-executor). It reports whether it moved.
+func ApplyPQDevnetTreasuryFund(config *params.ChainConfig, statedb vm.StateDB, number *big.Int) bool {
+	from, to, amount, ok := config.PQDevnetTreasuryFund(number)
+	if !ok || number.Sign() == 0 || statedb.GetBalance(from).Cmp(amount) < 0 {
+		return false
+	}
+	statedb.SubBalance(from, amount, tracing.BalanceChangeUnspecified)
+	statedb.AddBalance(to, amount, tracing.BalanceChangeUnspecified)
+	return true
 }

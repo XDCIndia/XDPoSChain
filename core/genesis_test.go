@@ -164,6 +164,7 @@ func TestCloneChainConfigDeepCopiesMigratedForkBlocks(t *testing.T) {
 		PQV06SidecarBlock:           big.NewInt(241),
 		PQEcdsaFreezeBlock:          big.NewInt(242),
 		PQPostFreezeOnboardingBlock: big.NewInt(243),
+		PQDevnetTreasuryFundBlock:   big.NewInt(244),
 	}
 	clone := original.Clone()
 	if clone == nil {

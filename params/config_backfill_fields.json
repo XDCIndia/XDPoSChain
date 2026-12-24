@@ -450,6 +450,12 @@
     "xdcSpecific": true
   },
   {
+    "name": "PQDevnetTreasuryFundBlock",
+    "jsonKey": "pqDevnetTreasuryFundBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
     "kind": "address",
     "name": "TRC21IssuerSMC",
     "jsonKey": "trc21IssuerSMC",

@@ -143,6 +143,14 @@ func (d *chainConfigDigest) writeChainConfig(cfg *params.ChainConfig) {
 		d.writeString(p.Penalty)
 		d.writeBool(p.RetireKeyOrDefault())
 	}
+	for _, a := range []*common.Address{cfg.PQDevnetTreasuryFundFrom, cfg.PQDevnetTreasuryFundTo} {
+		if d.writeNilMarker(a == nil) {
+			d.writeAddress(*a)
+		}
+	}
+	if a := cfg.PQDevnetTreasuryFundAmount; d.writeNilMarker(a == nil) {
+		d.writeBigInt(&a.Int)
+	}
 }
 
 func (d *chainConfigDigest) writePQPolicy(p *params.PQPolicy) {

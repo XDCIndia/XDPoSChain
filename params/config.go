@@ -113,6 +113,13 @@ type ChainConfig struct {
 	// PQPostFreezeOnboardingBlock installs the CREATE2 deployer and the PQ frame
 	// verifier and fills the zero lanes of registry slot 0 (devnet only).
 	PQPostFreezeOnboardingBlock *big.Int `json:"pqPostFreezeOnboardingBlock,omitempty"`
+	// PQDevnetTreasuryFundBlock moves PQDevnetTreasuryFundAmount wei from
+	// PQDevnetTreasuryFundFrom to PQDevnetTreasuryFundTo before the first
+	// transaction (devnet only; all four keys or none).
+	PQDevnetTreasuryFundBlock  *big.Int        `json:"pqDevnetTreasuryFundBlock,omitempty"`
+	PQDevnetTreasuryFundFrom   *common.Address `json:"pqDevnetTreasuryFundFrom,omitempty"`
+	PQDevnetTreasuryFundTo     *common.Address `json:"pqDevnetTreasuryFundTo,omitempty"`
+	PQDevnetTreasuryFundAmount *PQFundAmount   `json:"pqDevnetTreasuryFundAmount,omitempty"`
 	// XonePQPolicy narrows the consensus pair and the account schemes.
 	XonePQPolicy *PQPolicy `json:"xonePqPolicy,omitempty"`
 	// XonePQProfileLab selects a lab profile pair. It is not the hybrid pair above.
@@ -462,6 +469,9 @@ func (c *ChainConfig) Equal(other *ChainConfig) bool {
 	}
 	if !c.XonePQPolicy.equal(other.XonePQPolicy) || !c.XonePQProfileLab.equal(other.XonePQProfileLab) ||
 		!c.PQV05EquivocationPolicy.equal(other.PQV05EquivocationPolicy) {
+		return false
+	}
+	if !pqFundEqual(c, other) {
 		return false
 	}
 	if (c.BogotaTime == nil) != (other.BogotaTime == nil) || (c.BogotaTime != nil && *c.BogotaTime != *other.BogotaTime) {

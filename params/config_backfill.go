@@ -216,6 +216,7 @@ var chainConfigForkOrderSpecialCaseRules = func() []chainConfigForkOrderSpecialC
 		{before: "PQV05Stage3Block", after: "PQEcdsaFreezeBlock", shouldValidate: bothPQV05RowsSet},
 		// The reference orders the onboarding row against no other row.
 		{before: "PQV05Stage1Block", after: "PQPostFreezeOnboardingBlock", shouldValidate: func(_, _ *big.Int) bool { return false }},
+		{before: "PQV05Stage1Block", after: "PQDevnetTreasuryFundBlock", shouldValidate: func(_, _ *big.Int) bool { return false }},
 	}
 	rules := make([]chainConfigForkOrderSpecialCaseRule, 0, len(ruleDefs))
 	for _, ruleDef := range ruleDefs {
@@ -346,6 +347,7 @@ var chainConfigCompatibilityInsertionDefs = []struct {
 	{after: "PQStrictBlock", name: "PQV06SidecarBlock"},
 	{after: "PQStrictBlock", name: "PQEcdsaFreezeBlock"},
 	{after: "PQStrictBlock", name: "PQPostFreezeOnboardingBlock"},
+	{after: "PQStrictBlock", name: "PQDevnetTreasuryFundBlock"},
 }
 
 var chainConfigCompatibilityFields = func() []chainConfigBigIntField {
@@ -591,6 +593,42 @@ var chainConfigTopLevelFields = func() []chainConfigTopLevelField {
 			},
 			shouldInferPresence: func(cfg *ChainConfig) bool {
 				return cfg.PQV05EquivocationPolicy != nil
+			},
+		},
+		chainConfigTopLevelField{
+			jsonKey: "pqDevnetTreasuryFundFrom",
+			clone: func(dst, src *ChainConfig) {
+				dst.PQDevnetTreasuryFundFrom = cloneAddress(src.PQDevnetTreasuryFundFrom)
+			},
+			marshalValue: func(cfg *ChainConfig) any {
+				return cfg.PQDevnetTreasuryFundFrom
+			},
+			shouldInferPresence: func(cfg *ChainConfig) bool {
+				return cfg.PQDevnetTreasuryFundFrom != nil
+			},
+		},
+		chainConfigTopLevelField{
+			jsonKey: "pqDevnetTreasuryFundTo",
+			clone: func(dst, src *ChainConfig) {
+				dst.PQDevnetTreasuryFundTo = cloneAddress(src.PQDevnetTreasuryFundTo)
+			},
+			marshalValue: func(cfg *ChainConfig) any {
+				return cfg.PQDevnetTreasuryFundTo
+			},
+			shouldInferPresence: func(cfg *ChainConfig) bool {
+				return cfg.PQDevnetTreasuryFundTo != nil
+			},
+		},
+		chainConfigTopLevelField{
+			jsonKey: "pqDevnetTreasuryFundAmount",
+			clone: func(dst, src *ChainConfig) {
+				dst.PQDevnetTreasuryFundAmount = src.PQDevnetTreasuryFundAmount.clone()
+			},
+			marshalValue: func(cfg *ChainConfig) any {
+				return cfg.PQDevnetTreasuryFundAmount
+			},
+			shouldInferPresence: func(cfg *ChainConfig) bool {
+				return cfg.PQDevnetTreasuryFundAmount != nil
 			},
 		},
 		chainConfigTopLevelField{

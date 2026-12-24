@@ -222,6 +222,7 @@ func (c *ChainConfig) pqV05Rows() []pqV05Row {
 		{"pqV06SidecarBlock", c.PQV06SidecarBlock},
 		{"pqEcdsaFreezeBlock", c.PQEcdsaFreezeBlock},
 		{"pqPostFreezeOnboardingBlock", c.PQPostFreezeOnboardingBlock},
+		{"pqDevnetTreasuryFundBlock", c.PQDevnetTreasuryFundBlock},
 	}
 }
 
@@ -256,6 +257,9 @@ func (c *ChainConfig) validatePQV05Rows() error {
 	}
 	if n := c.RestrictedEcrecoverBlock; n != nil && !c.IsPrague(n) {
 		return fmt.Errorf("invalid chain config: %w: restrictedEcrecoverBlock %v must be at or after pragueBlock %v", ErrWrongForkSwitchOrder, n, c.PragueBlock)
+	}
+	if err := c.validatePQDevnetTreasuryFund(); err != nil {
+		return err
 	}
 	if c.PQV05EquivocationPolicy != nil {
 		return c.PQV05EquivocationPolicy.validate()

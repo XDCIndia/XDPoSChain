@@ -166,6 +166,7 @@ func TestForEachChainConfigForkBlockCoversStandardAndXDCForks(t *testing.T) {
 		"PQV06SidecarBlock",
 		"PQEcdsaFreezeBlock",
 		"PQPostFreezeOnboardingBlock",
+		"PQDevnetTreasuryFundBlock",
 	}
 
 	if !reflect.DeepEqual(got, want) {
@@ -1506,6 +1507,7 @@ func TestForEachChainConfigForkOrderSpecialCaseRuleCoversSpecialCaseConstraints(
 		{before: "EIP1559Block", after: "PQV06SidecarBlock"},
 		{before: "PQV05Stage3Block", after: "PQEcdsaFreezeBlock"},
 		{before: "PQV05Stage1Block", after: "PQPostFreezeOnboardingBlock"},
+		{before: "PQV05Stage1Block", after: "PQDevnetTreasuryFundBlock"},
 	}
 
 	if !reflect.DeepEqual(got, want) {
