@@ -450,6 +450,7 @@ func New(stack *node.Node, config *ethconfig.Config, XDCXServ *XDCx.XDCX, lendin
 		c.EngineV2.HookSyncing = func() bool {
 			return eth.Downloader().Synchronising()
 		}
+		c.EngineV2.HookPeerHead = eth.protocolManager.peers.HighestTipNumber
 
 		isSigner := func(address common.Address) bool {
 			// During sync the head snapshot isn't built yet, so IsAuthorisedAddress

@@ -87,6 +87,10 @@ type XDPoS_v2 struct {
 	// in contexts without a downloader (e.g. unit tests); treat nil as "not syncing".
 	HookSyncing func() bool
 
+	// HookPeerHead returns the highest block number peers announced; nil: unknown. A node
+	// whose head is behind it neither proposes nor votes (lagging).
+	HookPeerHead func() uint64
+
 	ForensicsProcessor *Forensics
 
 	// sidecars is the v0.6 consensus sidecar store (SetSidecarSource).
@@ -328,6 +332,10 @@ func (x *XDPoS_v2) YourTurn(chain consensus.ChainReader, parent *types.Header, s
 			log.Error("[YourTurn] Error while initialising last v2 variables", "ParentBlockHash", parent.Hash(), "Error", err)
 			return false, err
 		}
+	}
+
+	if x.lagging(chain, chain.CurrentHeader()) {
+		return false, nil
 	}
 
 	waitedTime := time.Now().Unix() - int64(parent.Time)
@@ -910,7 +918,7 @@ func (x *XDPoS_v2) ProposedBlockHandler(chain consensus.ChainReader, blockHeader
 	}
 
 	allow := x.allowedToSend(chain, blockHeader, "vote")
-	if !allow {
+	if !allow || x.lagging(chain, chain.CurrentHeader()) {
 		return nil
 	}
 
@@ -1471,4 +1479,34 @@ func deepCloneJSON(original map[string]interface{}) (map[string]interface{}, err
 
 func (x *XDPoS_v2) Config(r uint64) *params.V2Config {
 	return x.config.V2.Config(r)
+}
+
+// maxHeadLag is how many blocks the head may be behind the best peer head (an announced block
+// not yet imported) before the node stops proposing and voting.
+const maxHeadLag = 2
+
+// lagging reports a node that is not synced to the network: downloading, its head more than
+// maxHeadLag behind the best peer head, or its highest QC naming a block above its head. Such a
+// node neither proposes nor votes (xOneGo #170, xOneRS producer synced()): it would build on a
+// stale parent and vote for blocks the network has left.
+func (x *XDPoS_v2) lagging(chain consensus.ChainReader, head *types.Header) bool {
+	if head == nil {
+		return true
+	}
+	n := head.Number.Uint64()
+	reason := ""
+	switch {
+	case x.HookSyncing != nil && x.HookSyncing():
+		reason = "downloading"
+	case x.HookPeerHead != nil && x.HookPeerHead() > n+maxHeadLag:
+		reason = fmt.Sprintf("peer head %d", x.HookPeerHead())
+	case x.highestQuorumCert != nil && x.highestQuorumCert.ProposedBlockInfo.Number.Uint64() > n:
+		reason = fmt.Sprintf("highest QC block %d", x.highestQuorumCert.ProposedBlockInfo.Number)
+	default:
+		return false
+	}
+	if x.pqWarn.allow("lagging", time.Now()) {
+		log.Warn("[lagging] head behind the network: not proposing or voting", "head", n, "behind", reason)
+	}
+	return true
 }

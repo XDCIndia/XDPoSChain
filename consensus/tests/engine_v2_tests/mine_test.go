@@ -292,3 +292,36 @@ func TestUpdateMultipleMasterNodes(t *testing.T) {
 	assert.Equal(t, blockchain.Config().XDPoS.V2.Config(900).MaxMasternodes, len(header1800.Validators)/common.AddressLength)
 	assert.Equal(t, 0, len(header1800.Penalties)/common.AddressLength)
 }
+
+// A masternode whose head is behind the best peer head does not propose in its round
+// (xOneGo #170); once its head is within maxHeadLag of the network it does.
+func TestLaggingMemberDoesNotPropose(t *testing.T) {
+	config := params.TestXDPoSMockChainConfig
+	blockchain, _, parentBlock, signer, signFn, _ := PrepareXDCTestBlockChainForV2Engine(t, int(config.XDPoS.Epoch)-1, config, nil)
+	minePeriod := config.XDPoS.V2.CurrentConfig.MinePeriod
+	adaptor := blockchain.Engine().(*XDPoS.XDPoS)
+	header := &types.Header{
+		Root:       common.HexToHash("35999dded35e8db12de7e6c1471eb9670c162eec616ecebbaf4fddd4676fb930"),
+		Number:     big.NewInt(900),
+		ParentHash: parentBlock.Hash(),
+		Coinbase:   common.HexToAddress("0xaaa0000000000000000000000000000000000900"),
+		Extra:      common.Hex2Bytes("d7830100018358444388676f312e31352e38856c696e757800000000000000000278c350152e15fa6ffc712a5a73d704ce73e2e103d9e17ae3ff2c6712e44e25b09ac5ee91f6c9ff065551f0dcac6f00cae11192d462db709be3758ccef312ee5eea8d7bad5374c6a652150515d744508b61c1a4deb4e4e7bf057e4e3824c11fd2569bcb77a52905cda63b5a58507910bed335e4c9d87ae0ecdfafd400"),
+	}
+	block900, err := createBlockFromHeader(blockchain, header, nil, signer, signFn, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Nil(t, blockchain.InsertBlock(block900))
+	time.Sleep(time.Duration(minePeriod) * time.Second)
+	leader := common.HexToAddress("xdc03d9e17Ae3fF2c6712E44e25B09Ac5ee91f6c9ff")
+
+	adaptor.EngineV2.HookPeerHead = func() uint64 { return 950 }
+	b, err := adaptor.YourTurn(blockchain, block900.Header(), leader)
+	assert.Nil(t, err)
+	assert.False(t, b, "a lagging leader proposed")
+
+	adaptor.EngineV2.HookPeerHead = func() uint64 { return 901 }
+	b, err = adaptor.YourTurn(blockchain, block900.Header(), leader)
+	assert.Nil(t, err)
+	assert.True(t, b, "a synced leader did not propose")
+}
