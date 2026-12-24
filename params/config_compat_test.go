@@ -479,7 +479,7 @@ func TestForEachChainConfigCompatibleForkBlockPairUsesForkValidationOrder(t *tes
 		want = append(want, name)
 	})
 	// The WP v0.5/v0.6 rows sit outside the fork order and follow PQStrictBlock.
-	want = append(want, "PQV05Stage1Block", "PQV05Stage2Block", "PQV05Stage3Block", "PQV05Stage4Block", "PQVerifyBlock", "PQVerifyExtendedBlock", "PQRegistryUpgradeBlock", "PQRegistryV2UpgradeBlock", "RestrictedEcrecoverBlock", "PQMeasuredGasBlock", "PQExtendedMeasuredGasBlock", "PQV06SidecarBlock", "PQEcdsaFreezeBlock")
+	want = append(want, "PQV05Stage1Block", "PQV05Stage2Block", "PQV05Stage3Block", "PQV05Stage4Block", "PQVerifyBlock", "PQVerifyExtendedBlock", "PQRegistryUpgradeBlock", "PQRegistryV2UpgradeBlock", "RestrictedEcrecoverBlock", "PQMeasuredGasBlock", "PQExtendedMeasuredGasBlock", "PQV06SidecarBlock", "PQEcdsaFreezeBlock", "PQPostFreezeOnboardingBlock")
 
 	assert.Equal(t, want, got)
 }

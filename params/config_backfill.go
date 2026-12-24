@@ -214,6 +214,8 @@ var chainConfigForkOrderSpecialCaseRules = func() []chainConfigForkOrderSpecialC
 		{before: "PQMeasuredGasBlock", after: "PQExtendedMeasuredGasBlock", shouldValidate: bothPQV05RowsSet},
 		{before: "EIP1559Block", after: "PQV06SidecarBlock", shouldValidate: bothPQV05RowsSet},
 		{before: "PQV05Stage3Block", after: "PQEcdsaFreezeBlock", shouldValidate: bothPQV05RowsSet},
+		// The reference orders the onboarding row against no other row.
+		{before: "PQV05Stage1Block", after: "PQPostFreezeOnboardingBlock", shouldValidate: func(_, _ *big.Int) bool { return false }},
 	}
 	rules := make([]chainConfigForkOrderSpecialCaseRule, 0, len(ruleDefs))
 	for _, ruleDef := range ruleDefs {
@@ -343,6 +345,7 @@ var chainConfigCompatibilityInsertionDefs = []struct {
 	{after: "PQStrictBlock", name: "PQExtendedMeasuredGasBlock"},
 	{after: "PQStrictBlock", name: "PQV06SidecarBlock"},
 	{after: "PQStrictBlock", name: "PQEcdsaFreezeBlock"},
+	{after: "PQStrictBlock", name: "PQPostFreezeOnboardingBlock"},
 }
 
 var chainConfigCompatibilityFields = func() []chainConfigBigIntField {

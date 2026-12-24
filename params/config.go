@@ -109,6 +109,10 @@ type ChainConfig struct {
 	PQV06SidecarBlock          *big.Int                 `json:"pqV06SidecarBlock,omitempty"`
 	PQEcdsaFreezeBlock         *big.Int                 `json:"pqEcdsaFreezeBlock,omitempty"`
 	PQV05EquivocationPolicy    *PQV05EquivocationPolicy `json:"pqV05EquivocationPolicy,omitempty"`
+
+	// PQPostFreezeOnboardingBlock installs the CREATE2 deployer and the PQ frame
+	// verifier and fills the zero lanes of registry slot 0 (devnet only).
+	PQPostFreezeOnboardingBlock *big.Int `json:"pqPostFreezeOnboardingBlock,omitempty"`
 	// XonePQPolicy narrows the consensus pair and the account schemes.
 	XonePQPolicy *PQPolicy `json:"xonePqPolicy,omitempty"`
 	// XonePQProfileLab selects a lab profile pair. It is not the hybrid pair above.

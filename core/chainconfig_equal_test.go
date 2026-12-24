@@ -83,6 +83,7 @@ var chainConfigDigestCoveredFields = []string{
 	"PQExtendedMeasuredGasBlock",
 	"PQV06SidecarBlock",
 	"PQEcdsaFreezeBlock",
+	"PQPostFreezeOnboardingBlock",
 	"PQV05EquivocationPolicy",
 }
 
@@ -504,9 +505,9 @@ func TestHashChainConfigSemanticGoldenVectors(t *testing.T) {
 		want string
 	}{
 		{name: "nil", cfg: nil, want: "ceb827ad3d3884fd4d50ae6099d6d50c09a21e72ebd309708e8b69d93df19e55"},
-		{name: "testnet", cfg: params.TestnetChainConfig.Clone(), want: "ee9b4e8719a1779c71d9aec0649efce01752545725e5df25fe376b1a4395bfd1"},
-		{name: "mainnet", cfg: params.XDCMainnetChainConfig.Clone(), want: "fc1a3427d53e88733da4038b8a9fa660638a282e055c59a047687fe9f6559273"},
-		{name: "testnet-berlin-drift", cfg: testnetBerlinDrift, want: "1f288fc31de9fbd76edb28b44b8304077c6d0b7ba2a347ad3f606656ab9ee451"},
+		{name: "testnet", cfg: params.TestnetChainConfig.Clone(), want: "10ff832b82a4d7af2482e717be7e1901e923f38ca95fcb26c01672295187546d"},
+		{name: "mainnet", cfg: params.XDCMainnetChainConfig.Clone(), want: "c9dd5805227dd0302b6bafe6cd9b6bdc706cdb3143f2cbfb1594c7645f9082a0"},
+		{name: "testnet-berlin-drift", cfg: testnetBerlinDrift, want: "a2cd05f626cfdc2597c6d25889c76d769526053273dc3a537cb6970945639e2e"},
 	}
 
 	for _, test := range tests {

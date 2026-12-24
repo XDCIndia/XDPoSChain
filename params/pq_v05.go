@@ -221,6 +221,7 @@ func (c *ChainConfig) pqV05Rows() []pqV05Row {
 		{"pqExtendedMeasuredGasBlock", c.PQExtendedMeasuredGasBlock},
 		{"pqV06SidecarBlock", c.PQV06SidecarBlock},
 		{"pqEcdsaFreezeBlock", c.PQEcdsaFreezeBlock},
+		{"pqPostFreezeOnboardingBlock", c.PQPostFreezeOnboardingBlock},
 	}
 }
 

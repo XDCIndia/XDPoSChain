@@ -444,6 +444,12 @@
     "xdcSpecific": true
   },
   {
+    "name": "PQPostFreezeOnboardingBlock",
+    "jsonKey": "pqPostFreezeOnboardingBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
     "kind": "address",
     "name": "TRC21IssuerSMC",
     "jsonKey": "trc21IssuerSMC",

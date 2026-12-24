@@ -133,7 +133,8 @@
     "pqV06SidecarBlock": 1620,
     "pqEcdsaFreezeBlock": 2880,
     "xdcFrameFeeRule": "burn",
-    "pqBackupSwitchBlock": null
+    "pqBackupSwitchBlock": null,
+    "pqPostFreezeOnboardingBlock": 27630
   },
   "nonce": "0x0",
   "timestamp": "0x6b2a5d7a",

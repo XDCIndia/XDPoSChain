@@ -81,7 +81,8 @@ func PQRegistryUpgradeCode(config *params.ChainConfig, number *big.Int, genesis 
 
 // ApplyPQRegistryUpgrade installs the registry runtime of the block's upgrade
 // row at 0x…009b (PQRegistryUpgradeCode), keeping its storage, balance and
-// nonce. It runs before the first transaction.
+// nonce, then the pqPostFreezeOnboardingBlock row. It runs before the first
+// transaction.
 func ApplyPQRegistryUpgrade(evm *vm.EVM) {
 	var genesis func() common.Hash
 	if get := evm.Context.GetHash; get != nil {
@@ -89,6 +90,10 @@ func ApplyPQRegistryUpgrade(evm *vm.EVM) {
 	}
 	if code := PQRegistryUpgradeCode(evm.ChainConfig(), evm.Context.BlockNumber, genesis); code != nil {
 		evm.StateDB.SetCode(PQV05RegistryAddress, code)
+		evm.StateDB.Finalise(false)
+	}
+	if c := evm.ChainConfig(); c.PQPostFreezeOnboardingBlock != nil && c.PQPostFreezeOnboardingBlock.Cmp(evm.Context.BlockNumber) == 0 {
+		ApplyPQPostFreezeOnboarding(c, evm.StateDB, evm.Context.BlockNumber)
 		evm.StateDB.Finalise(false)
 	}
 }

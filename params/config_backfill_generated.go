@@ -403,6 +403,13 @@ var generatedChainConfigBuiltInBackfillForkBlockFields = []chainConfigBigIntFiel
 		get:         func(c *ChainConfig) *big.Int { return c.PQEcdsaFreezeBlock },
 		bind:        func(c *ChainConfig) **big.Int { return &c.PQEcdsaFreezeBlock },
 	},
+	{
+		name:        "PQPostFreezeOnboardingBlock",
+		jsonKey:     "pqPostFreezeOnboardingBlock",
+		xdcSpecific: true,
+		get:         func(c *ChainConfig) *big.Int { return c.PQPostFreezeOnboardingBlock },
+		bind:        func(c *ChainConfig) **big.Int { return &c.PQPostFreezeOnboardingBlock },
+	},
 }
 
 var generatedChainConfigForkOrderFieldDefs = []struct {
