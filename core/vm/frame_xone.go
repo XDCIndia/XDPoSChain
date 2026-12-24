@@ -67,6 +67,12 @@ type FrameContext struct {
 	StateGas uint64
 	// Unsupported is set when the frame ran an operation of ErrFrameUnsupported.
 	Unsupported error
+	// Spilled is set when a state charge of the running frame exceeded its
+	// reservoir. The reference spills the rest into execution gas and fails
+	// the frame with its full execution limit at its end; here the charge
+	// fails and the frame loop fails the frame the same way. It is not rolled
+	// back with a call.
+	Spilled bool
 }
 
 // FrameMark is what a rollback restores of a FrameContext.
@@ -123,9 +129,11 @@ const (
 	FrameHalt                  // the requesting call halts (state gas or nonce overflow)
 )
 
-// recordFrameState takes state gas from the reservoir only (no spill).
+// recordFrameState takes state gas from the reservoir only; a charge the
+// reservoir cannot cover fails and marks the frame Spilled.
 func (f *FrameContext) recordFrameState(s uint64) bool {
 	if f.StateGas < s {
+		f.Spilled = true
 		return false
 	}
 	f.StateGas -= s
@@ -568,9 +576,64 @@ func enableXOneFrameOps(jt *JumpTable) {
 	for _, g := range []struct {
 		op   OpCode
 		what string
-	}{{CREATE, "CREATE"}, {CREATE2, "CREATE2"}, {SELFDESTRUCT, "SELFDESTRUCT"}} {
+	}{{SELFDESTRUCT, "SELFDESTRUCT"}} {
 		op := *jt[g.op]
 		op.dynamicGas = frameGuardOp(g.what, op.dynamicGas)
 		jt[g.op] = &op
 	}
+}
+
+// pureHalts are the opcodes a contract verifier of a proof frame halts on (the
+// pure context, xOneRS frame_proof.rs PURE_HALTS): every read of the call
+// context, other accounts, the chain, the block or the transaction, the
+// state-reading and value-capable calls, and the frame opcodes. STATICCALL
+// reaches only an active precompile other than ECRECOVER.
+var pureHalts = []OpCode{
+	ADDRESS, BALANCE, ORIGIN, CALLER, GASPRICE, EXTCODESIZE, EXTCODECOPY, EXTCODEHASH,
+	0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b,
+	SLOAD, TLOAD, CALL, CALLCODE, DELEGATECALL,
+	0xa7, 0xaa, 0xb0, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7,
+}
+
+// pureTable is base with pureHalts invalid and STATICCALL restricted.
+func pureTable(base *JumpTable) *JumpTable {
+	t := *base
+	for _, op := range pureHalts {
+		t[op] = &operation{execute: opUndefined, maxStack: maxStack(0, 0)}
+	}
+	if sc := base[STATICCALL]; sc != nil {
+		restricted := *sc
+		restricted.execute = func(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
+			to := common.Address(scope.Stack.Back(1).Bytes20())
+			if _, ok := evm.precompile(to); !ok || to == common.BytesToAddress([]byte{1}) {
+				return nil, &ErrInvalidOpCode{opcode: STATICCALL}
+			}
+			return sc.execute(pc, evm, scope)
+		}
+		t[STATICCALL] = &restricted
+	}
+	return &t
+}
+
+// FrameContractProof runs the contract verifier of a proof frame (xOneRS
+// frame_proof.rs run_proof): a static call from the frame entry point into
+// target with input and gas, in the pure context. A precompile, an account
+// without code and a delegation are no verifier. The call keeps nothing: its
+// journal (and so its access warming) is rolled back. The claim holds when the
+// call ends without an error.
+func (evm *EVM) FrameContractProof(target common.Address, input []byte, gas uint64) bool {
+	if _, ok := evm.precompile(target); ok {
+		return false
+	}
+	code := evm.StateDB.GetCode(target)
+	if _, delegated := types.ParseDelegation(code); len(code) == 0 || delegated {
+		return false
+	}
+	snap := evm.StateDB.Snapshot()
+	base := evm.table
+	evm.table = pureTable(base)
+	_, _, err := evm.StaticCall(types.FrameEntryPoint, target, input, gas)
+	evm.table = base
+	evm.StateDB.RevertToSnapshot(snap)
+	return err == nil
 }

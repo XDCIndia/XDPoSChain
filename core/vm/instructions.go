@@ -679,6 +679,14 @@ func chargeCreateState(evm *EVM, scope *ScopeContext, value *uint256.Int, dest f
 		return 0, mark, nil
 	}
 	cost := params.AccountCreationSize * params.CostPerStateByte
+	if evm.Frame != nil {
+		// inside a frame transaction the state gas comes from the frame's
+		// reservoir only
+		if !evm.Frame.recordFrameState(cost) {
+			return 0, mark, ErrOutOfGas
+		}
+		return cost, mark, nil
+	}
 	if !scope.Contract.UseGas(cost, evm.Config.Tracer, tracing.GasChangeCallContractCreation) {
 		return 0, mark, ErrOutOfGas
 	}
@@ -691,6 +699,11 @@ func chargeCreateState(evm *EVM, scope *ScopeContext, value *uint256.Int, dest f
 // reverted init code spent; a halted init code keeps what it burnt.
 func settleCreateState(evm *EVM, scope *ScopeContext, cost, mark uint64, suberr error, returnGas *uint64) {
 	if !evm.xoneBogota || suberr == nil {
+		return
+	}
+	if evm.Frame != nil {
+		// the reservoir spent by the init code was restored with its journal
+		evm.Frame.StateGas += cost
 		return
 	}
 	if suberr == ErrExecutionReverted {

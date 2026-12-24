@@ -578,7 +578,15 @@ func (evm *EVM) initNewContract(contract *Contract, address common.Address) ([]b
 	// If the contract creation ran successfully and no errors were returned,
 	// calculate the gas required to store the code. If there is not enough
 	// gas to store the code, return a code store out-of-gas error immediately.
-	if evm.chainRules.IsAmsterdam {
+	if evm.Frame != nil && evm.xoneBogota {
+		// EIP-8037 in a frame transaction: 6 gas per word of execution gas,
+		// then one state byte per code byte from the frame's reservoir.
+		n := uint64(len(ret))
+		if !contract.UseGas(params.Keccak256WordGas*toWordSize(n), evm.Config.Tracer, tracing.GasChangeCallCodeStorage) ||
+			!evm.Frame.recordFrameState(n*types.FrameCostPerStateByt) {
+			return ret, ErrCodeStoreOutOfGas
+		}
+	} else if evm.chainRules.IsAmsterdam {
 		// EIP-8037: the code deposit is 6 gas per word of execution gas plus
 		// one state byte per code byte; it replaces the 200 gas per byte.
 		n := uint64(len(ret))

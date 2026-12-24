@@ -10,13 +10,16 @@
 //
 // Each frame has its own execution and state limits. The execution limit is
 // the gas of the frame's call; the state limit is FrameContext.StateGas, which
-// only SSTORE, APPROVE and the default set-delegate code draw on (see
+// only SSTORE, APPROVE, CREATE and CREATE2 (the new account and the code
+// deposit) and the default set-delegate code draw on (see
 // core/vm/frame_xone.go). State gas never spills into execution gas.
 //
-// Fail-closed limits: a proof frame on a contract verifier (anything but the
-// protocol verifiers 0x81a1 secp256k1 and 0x81a3 leanSPHINCS), a blob frame
-// transaction, and a frame that runs CREATE, CREATE2, SELFDESTRUCT or a value
-// call into an empty account make the block invalid here rather than run.
+// A proof frame on a contract verifier runs it in the pure context
+// (vm.EVM.FrameContractProof).
+//
+// Fail-closed limits: a blob frame transaction, and a frame that runs
+// SELFDESTRUCT or a value call into an empty account make the block invalid
+// here rather than run.
 
 package core
 
@@ -125,8 +128,10 @@ func frameLeanSphincsVerify(input []byte) bool {
 }
 
 // frameProofHolds runs a proof frame: whether its claim holds within its
-// execution limit after the warm entry access and the verifier's gas.
-func frameProofHolds(tx *types.FrameTx, f *types.Frame, sigHash common.Hash) (bool, error) {
+// execution limit, after the warm entry access and the verifier's gas on a
+// protocol verifier, or after the cold entry access on a contract verifier,
+// which runs in the pure context (vm.EVM.FrameContractProof).
+func frameProofHolds(evm *vm.EVM, tx *types.FrameTx, f *types.Frame, sigHash common.Hash) (bool, error) {
 	target := tx.Target(f)
 	var cost uint64
 	var verify func([]byte) bool
@@ -135,8 +140,6 @@ func frameProofHolds(tx *types.FrameTx, f *types.Frame, sigHash common.Hash) (bo
 		cost, verify = frameSecp256k1VerifierGas, frameSecp256k1Verify
 	case types.FrameLeanSphincsVerifier:
 		cost, verify = frameLeanSphincsVerifierGas, frameLeanSphincsVerify
-	default:
-		return false, fmt.Errorf("%w: proof frame on contract verifier %s", ErrFrameTxUnsupported, target)
 	}
 	if len(f.Data) < 64 {
 		return false, nil
@@ -146,6 +149,12 @@ func frameProofHolds(tx *types.FrameTx, f *types.Frame, sigHash common.Hash) (bo
 		msg = sigHash.Bytes()
 	}
 	input := append(append(append([]byte{}, f.Data[:32]...), msg...), f.Data[64:]...)
+	if verify == nil {
+		if evm == nil || f.Limits.Execution < frameColdAccess {
+			return false, nil
+		}
+		return evm.FrameContractProof(target, input, f.Limits.Execution-frameColdAccess), nil
+	}
 	if f.Limits.Execution < frameWarmAccess || f.Limits.Execution-frameWarmAccess < cost {
 		return false, nil
 	}
@@ -179,6 +188,7 @@ func (r *frameRunner) execFrame(origin common.Address) (types.FrameReceipt, uint
 	claimOnly := target == types.FrameSecp256k1Verifier || target == types.FrameLeanSphincsVerifier
 	gas := budget
 	fc.StateGas = stateBudget
+	fc.Spilled = false
 	snap, mark := db.Snapshot(), fc.Mark()
 	logStart := len(r.logs())
 	bail := func(rc types.FrameReceipt) (types.FrameReceipt, uint64, error) {
@@ -278,6 +288,11 @@ func (r *frameRunner) execFrame(origin common.Address) (types.FrameReceipt, uint
 	}
 	if fc.Unsupported != nil {
 		return types.FrameReceipt{}, 0, fmt.Errorf("%w: frame %d: %v", ErrFrameTxUnsupported, fc.Current, fc.Unsupported)
+	}
+	// a state charge the frame's reservoir could not cover fails the frame
+	// with its full execution limit (the reference's spill)
+	if fc.Spilled {
+		return bail(failedFrame(budget))
 	}
 	if err != nil {
 		failedUsed := budget - left
@@ -383,7 +398,7 @@ func ApplyFrameTransaction(evm *vm.EVM, statedb *state.StateDB, gp *GasPool, blo
 		}
 		statedb.ClearTransientStorage()
 		if frame.Mode == types.FrameModeProof {
-			holds, err := frameProofHolds(ftx, frame, checked.SignatureHash)
+			holds, err := frameProofHolds(evm, ftx, frame, checked.SignatureHash)
 			if err != nil {
 				return nil, 0, 0, err
 			}
@@ -463,9 +478,11 @@ func ApplyFrameTransaction(evm *vm.EVM, statedb *state.StateDB, gp *GasPool, blo
 	// the base fee and pays the tip to the coinbase; XDC's ("coinbase", the
 	// default) pays the whole fee but the blob fee to the coinbase owner, as
 	// every other transaction's fee, and nothing without an owner.
-	rule, ok := frameFeeRules[config.ChainID.Uint64()]
-	if !ok {
-		rule = "coinbase"
+	// The rule is the genesis xdcFrameFeeRule; without the key, the rule of
+	// the lab genesis files below, else coinbase.
+	rule := config.XDCFrameFeeRule
+	if rule == "" {
+		rule = frameFeeRules[config.ChainID.Uint64()]
 	}
 	feeToOwner := config.TIPTRC21FeeBlock != nil && number.Cmp(config.TIPTRC21FeeBlock) > 0
 	if rule != "burn" && feeToOwner {

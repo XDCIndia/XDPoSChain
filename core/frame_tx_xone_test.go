@@ -39,7 +39,7 @@ func TestFrameTxLiveProofs(t *testing.T) {
 		if ftx.Target(proof) != types.FrameLeanSphincsVerifier {
 			t.Fatalf("%d: proof target %x", c.ChainID, ftx.Target(proof))
 		}
-		holds, err := frameProofHolds(ftx, proof, sig)
+		holds, err := frameProofHolds(nil, ftx, proof, sig)
 		if err != nil || !holds {
 			t.Fatalf("%d: live proof does not hold: %v", c.ChainID, err)
 		}
@@ -50,12 +50,12 @@ func TestFrameTxLiveProofs(t *testing.T) {
 		bad := *proof
 		bad.Data = append([]byte(nil), proof.Data...)
 		bad.Data[len(bad.Data)-1] ^= 1
-		if holds, _ := frameProofHolds(ftx, &bad, sig); holds {
+		if holds, _ := frameProofHolds(nil, ftx, &bad, sig); holds {
 			t.Fatalf("%d: flipped proof holds", c.ChainID)
 		}
 		short := *proof
 		short.Limits.Execution = 21_299
-		if holds, _ := frameProofHolds(ftx, &short, sig); holds {
+		if holds, _ := frameProofHolds(nil, ftx, &short, sig); holds {
 			t.Fatalf("%d: proof holds below its gas", c.ChainID)
 		}
 	}
