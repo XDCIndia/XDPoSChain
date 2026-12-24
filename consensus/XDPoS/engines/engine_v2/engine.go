@@ -558,6 +558,11 @@ func (x *XDPoS_v2) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	default:
 	}
 
+	// A proposal for a round that has moved on is never sealed: peers are past it.
+	if x.StaleProposal(header) {
+		return nil, ErrStaleProposal
+	}
+
 	// WP v0.6: the seal signs the V2 form with the QC signatures in slot order.
 	var (
 		v06Extra *types.ExtraFields_v2
@@ -1003,6 +1008,15 @@ func (x *XDPoS_v2) verifyQC(blockChainReader consensus.ChainReader, quorumCert *
 		parentHeader = parents[len(parents)-1]
 	}
 	epochInfo, err := x.getEpochSwitchInfo(blockChainReader, parents, quorumCert.ProposedBlockInfo.Hash)
+	// A peer's QC may certify a block whose header has not arrived yet (the QC travels ahead of
+	// the block): it is checked with the epoch of the head, as xOneRS does, and the gap check
+	// below refuses it when that block opened another epoch.
+	unknown := false
+	if err != nil && len(parents) == 0 && fromPeer {
+		if epochInfo, err = x.unknownQCEpoch(blockChainReader, quorumCert); err == nil {
+			unknown = true
+		}
+	}
 	if err != nil {
 		log.Error("[verifyQC] Error when getting epoch switch Info to verify QC", "Error", err)
 		return errors.New("fail to verify QC due to failure in getting epoch switch info")
@@ -1112,7 +1126,25 @@ func (x *XDPoS_v2) verifyQC(blockChainReader consensus.ChainReader, quorumCert *
 		return fmt.Errorf("gap number mismatch QC Gap %d, shouldBe %d", quorumCert.GapNumber, gapNumber)
 	}
 
+	if unknown {
+		return nil // the block's number and round are checked when its header is imported
+	}
 	return x.VerifyBlockInfo(blockChainReader, quorumCert.ProposedBlockInfo, parentHeader)
+}
+
+// maxUnknownQCAhead bounds how far above the head the block of a QC with no local header may be.
+const maxUnknownQCAhead = 2
+
+// unknownQCEpoch is the epoch of the head, for a QC of a block that is not held and lies at most
+// maxUnknownQCAhead above the head.
+func (x *XDPoS_v2) unknownQCEpoch(chain consensus.ChainReader, qc *types.QuorumCert) (*types.EpochSwitchInfo, error) {
+	head := chain.CurrentHeader()
+	n := qc.ProposedBlockInfo.Number
+	if head == nil || n == nil || chain.GetHeaderByHash(qc.ProposedBlockInfo.Hash) != nil ||
+		n.Uint64() <= head.Number.Uint64() || n.Uint64() > head.Number.Uint64()+maxUnknownQCAhead {
+		return nil, fmt.Errorf("QC block %v is not held and not just above the head", n)
+	}
+	return x.getEpochSwitchInfo(chain, nil, head.Hash())
 }
 
 // Update local QC variables including highestQC & lockQuorumCert, as well as commit the blocks that satisfy the algorithm requirements
@@ -1127,6 +1159,14 @@ func (x *XDPoS_v2) processQC(blockChainReader consensus.ChainReader, incomingQuo
 	}
 	// 2. Get QC from header and update lockQuorumCert(lockQuorumCert is the parent of highestQC)
 	proposedBlockHeader := blockChainReader.GetHeaderByHash(incomingQuorumCert.ProposedBlockInfo.Hash)
+	if proposedBlockHeader == nil && incomingQuorumCert == x.highestQuorumCert {
+		// A verified QC of a block not imported yet (SyncInfo ahead of the block): the round
+		// moves on at once; the lock and commits follow when the block is imported.
+		if incomingQuorumCert.ProposedBlockInfo.Round >= x.currentRound {
+			x.setNewRound(blockChainReader, incomingQuorumCert.ProposedBlockInfo.Round+1)
+		}
+		return nil
+	}
 	if proposedBlockHeader == nil {
 		log.Error("[processQC] Block not found using the QC", "quorumCert.ProposedBlockInfo.Hash", incomingQuorumCert.ProposedBlockInfo.Hash, "incomingQuorumCert.ProposedBlockInfo.Number", incomingQuorumCert.ProposedBlockInfo.Number)
 		return fmt.Errorf("block not found, number: %v, hash: %v", incomingQuorumCert.ProposedBlockInfo.Number, incomingQuorumCert.ProposedBlockInfo.Hash)
@@ -1509,4 +1549,19 @@ func (x *XDPoS_v2) lagging(chain consensus.ChainReader, head *types.Header) bool
 		log.Warn("[lagging] head behind the network: not proposing or voting", "head", n, "behind", reason)
 	}
 	return true
+}
+
+// ErrStaleProposal is a proposal whose round is below the current round.
+var ErrStaleProposal = errors.New("proposal for a round that has moved on")
+
+// StaleProposal reports whether the V2 block header proposes for a round below the current
+// round. Checked right before sealing and again before the sealed block is written and sent.
+func (x *XDPoS_v2) StaleProposal(header *types.Header) bool {
+	round, err := x.GetRoundNumber(header)
+	if err != nil {
+		return true
+	}
+	x.lock.RLock()
+	defer x.lock.RUnlock()
+	return round < x.currentRound
 }

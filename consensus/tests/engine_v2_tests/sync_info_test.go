@@ -420,3 +420,39 @@ func TestTCSidecarSlotOrder(t *testing.T) {
 	}
 	assert.Equal(t, 4, len(p.Sigs), "a repeated signer is kept once")
 }
+
+// Live 5150: a SyncInfo whose QC certifies a block whose header arrives after the SyncInfo is
+// verified with the head epoch's masternodes and advances the round at once, not rejected.
+func TestSyncInfoQCOfUnknownBlockAdvancesRound(t *testing.T) {
+	blockchain, _, head, _, _, _ := PrepareXDCTestBlockChainForV2Engine(t, 905, params.TestXDPoSMockChainConfig, nil)
+	engineV2 := blockchain.Engine().(*XDPoS.XDPoS).EngineV2
+	var extra types.ExtraFields_v2
+	if err := utils.DecodeBytesExtraFields(head.Extra(), &extra); err != nil {
+		t.Fatal(err)
+	}
+	// the QC of block 906, which this node does not hold yet
+	info := &types.BlockInfo{Hash: common.HexToHash("0x906906"), Round: extra.Round + 1, Number: big.NewInt(906)}
+	gap := extra.QuorumCert.GapNumber
+	h := types.VoteSigHash(&types.VoteForSign{ProposedBlockInfo: info, GapNumber: gap}).Bytes()
+	qc := &types.QuorumCert{ProposedBlockInfo: info, GapNumber: gap, Signatures: []types.Signature{
+		SignHashByPK(acc1Key, h), SignHashByPK(acc2Key, h), SignHashByPK(acc3Key, h), SignHashByPK(voterKey, h),
+	}}
+	engineV2.SetPropertiesFaker(extra.QuorumCert, &types.TimeoutCert{Signatures: []types.Signature{}})
+	si := &types.SyncInfo{HighestQuorumCert: qc, HighestTimeoutCert: &types.TimeoutCert{Signatures: []types.Signature{}}}
+	verified, err := engineV2.VerifySyncInfoMessage(blockchain, si)
+	assert.Nil(t, err)
+	assert.True(t, verified)
+	assert.Nil(t, engineV2.SyncInfoHandler(blockchain, si))
+	assert.Equal(t, info.Round+1, engineV2.GetCurrentRoundFaker(), "the newer QC did not advance the round")
+
+	// an unknown block's QC below the threshold, or of another gap, is still refused
+	for _, bad := range []*types.QuorumCert{
+		{ProposedBlockInfo: info, GapNumber: gap, Signatures: qc.Signatures[:1]},
+		{ProposedBlockInfo: info, GapNumber: gap + 900, Signatures: qc.Signatures},
+	} {
+		bad.ProposedBlockInfo = &types.BlockInfo{Hash: info.Hash, Round: info.Round + 5, Number: info.Number}
+		if ok, err := engineV2.VerifySyncInfoMessage(blockchain, &types.SyncInfo{HighestQuorumCert: bad, HighestTimeoutCert: si.HighestTimeoutCert}); err == nil || ok {
+			t.Fatal("a bad QC of an unknown block was accepted")
+		}
+	}
+}

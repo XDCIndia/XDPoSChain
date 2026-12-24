@@ -9,6 +9,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/consensus"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/engines/engine_v2"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/utils"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/params"
@@ -324,4 +325,18 @@ func TestLaggingMemberDoesNotPropose(t *testing.T) {
 	b, err = adaptor.YourTurn(blockchain, block900.Header(), leader)
 	assert.Nil(t, err)
 	assert.True(t, b, "a synced leader did not propose")
+}
+
+// A proposal for a round that has moved on is neither sealed nor sent (live 5150: own blocks of
+// rounds already certified elsewhere lost).
+func TestStaleProposalNotSealed(t *testing.T) {
+	config := params.TestXDPoSMockChainConfig
+	blockchain, _, block910, _, _, _ := PrepareXDCTestBlockChainForV2Engine(t, 910, config, nil)
+	adaptor := blockchain.Engine().(*XDPoS.XDPoS)
+	round, err := adaptor.EngineV2.GetRoundNumber(block910.Header())
+	assert.Nil(t, err)
+	adaptor.EngineV2.SetNewRoundFaker(blockchain, round+1, false)
+	assert.True(t, adaptor.EngineV2.StaleProposal(block910.Header()))
+	_, err = adaptor.Seal(blockchain, block910, nil)
+	assert.ErrorIs(t, err, engine_v2.ErrStaleProposal)
 }

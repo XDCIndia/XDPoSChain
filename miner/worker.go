@@ -528,6 +528,11 @@ func (w *worker) wait() {
 			}
 			block := result.Block
 			work := result.Work
+			if x, ok := w.engine.(*XDPoS.XDPoS); ok && x.EngineV2 != nil && w.chainConfig.XDPoS.BlockConsensusVersion(block.Number()) == params.ConsensusEngineVersion2 && x.EngineV2.StaleProposal(block.Header()) {
+				// the round moved on while the block was sealed: peers are past it
+				log.Warn("Dropped a sealed block of a round that has moved on", "number", block.Number(), "hash", block.Hash())
+				continue
+			}
 
 			// Different block could share same sealhash, deep copy here to prevent write-write conflict.
 			hash := block.Hash()
