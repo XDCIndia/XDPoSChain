@@ -86,6 +86,7 @@ type ProtocolManager struct {
 
 	sidecars  *pqsidecar.Source // post-quantum v0.6 sidecar store; nil before setupSidecars
 	held      *heldV06          // v0.6 blocks waiting for their sidecar
+	gossip    *pqGossip         // v0.6 vote fetch and certificates by hash; nil before setupSidecars
 	txFetcher *fetcher.TxFetcher
 	peers     *peerSet
 	bft       *bft.Bfter
@@ -992,38 +993,30 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 			pm.lendingpool.AddRemotes(txs)
 		}
 
-	case msg.Code == VoteMsg:
-		var vote types.Vote
-		if err := msg.Decode(&vote); err != nil {
-			return errResp(ErrDecode, "msg %v: %v", msg, err)
+	case msg.Code == VoteMsg || msg.Code == TimeoutMsg:
+		body, err := readBody(msg)
+		if err != nil {
+			return err
 		}
-		p.MarkVote(vote.Hash())
-
-		// The sender never resends a message it marked as known to us, so queue
-		// it while synchronising instead of dropping it.
-		if pm.bftQueue.enqueueIf(pm.downloader.Synchronising, p.id, vote.Hash(), msg.Size, &vote) {
-			break
-		}
-		pm.handleVote(p.id, &vote)
-
-	case msg.Code == TimeoutMsg:
-		var timeout types.Timeout
-		if err := msg.Decode(&timeout); err != nil {
-			return errResp(ErrDecode, "msg %v: %v", msg, err)
-		}
-		p.MarkTimeout(timeout.Hash())
-
-		if pm.bftQueue.enqueueIf(pm.downloader.Synchronising, p.id, timeout.Hash(), msg.Size, &timeout) {
-			break
-		}
-		pm.handleTimeout(p.id, &timeout)
+		return pm.handleBFTBody(p, msg.Code, body)
 
 	case msg.Code == SyncInfoMsg:
+		body, err := readBody(msg)
+		if err != nil {
+			return err
+		}
+		// eth/111: a body of at most 160 bytes is a SyncInfo by certificate hash
+		if p.version == xdc111 && len(body) <= pqsidecar.MaxSyncInfoRef {
+			if ref, err := pqsidecar.DecodeSyncInfoRef(body); err == nil {
+				return pm.handleSyncInfoRef(p, ref)
+			}
+		}
 		var syncInfo types.SyncInfo
-		if err := msg.Decode(&syncInfo); err != nil {
+		if err := rlp.DecodeBytes(body, &syncInfo); err != nil {
 			return errResp(ErrDecode, "msg %v: %v", msg, err)
 		}
 		p.MarkSyncInfo(syncInfo.Hash())
+		pm.gossip.putCerts(&syncInfo)
 
 		if pm.bftQueue.enqueueIf(pm.downloader.Synchronising, p.id, syncInfo.Hash(), msg.Size, &syncInfo) {
 			break
@@ -1173,6 +1166,7 @@ func (pm *ProtocolManager) BroadcastVote(vote *types.Vote) {
 	hash := vote.Hash()
 	peers := pm.peers.PeersWithoutVote(hash)
 	if len(peers) > 0 {
+		pm.rememberMsg(VoteMsg, vote)
 		for _, peer := range peers {
 			err := peer.SendVote(vote)
 			if err != nil {
@@ -1190,6 +1184,7 @@ func (pm *ProtocolManager) BroadcastTimeout(timeout *types.Timeout) {
 	hash := timeout.Hash()
 	peers := pm.peers.PeersWithoutTimeout(hash)
 	if len(peers) > 0 {
+		pm.rememberMsg(TimeoutMsg, timeout)
 		for _, peer := range peers {
 			err := peer.SendTimeout(timeout)
 			if err != nil {
@@ -1205,6 +1200,7 @@ func (pm *ProtocolManager) BroadcastTimeout(timeout *types.Timeout) {
 // already have the given SyncInfo.
 func (pm *ProtocolManager) BroadcastSyncInfo(syncInfo *types.SyncInfo) {
 	hash := syncInfo.Hash()
+	pm.gossip.putCerts(syncInfo)
 	peers := pm.peers.PeersWithoutSyncInfo(hash)
 	if len(peers) > 0 {
 		for _, peer := range peers {

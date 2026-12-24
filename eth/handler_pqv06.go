@@ -121,6 +121,7 @@ type heldBlock struct {
 func (pm *ProtocolManager) setupSidecars(src *pqsidecar.Source) {
 	pm.sidecars = src
 	pm.held = &heldV06{blocks: map[common.Hash]heldBlock{}}
+	pm.gossip = newPQGossip()
 	pm.blockFetcher.SetSidecarParking(pm.parkV06Block)
 	pm.downloader.SetSidecarWaiter(pm.awaitSidecars)
 }
@@ -181,8 +182,8 @@ func (pm *ProtocolManager) handleV06Msg(p *peer, msg p2p.Msg) (handled bool, err
 	case msg.Code >= pqsidecar.NewEpochProof && msg.Code <= pqsidecar.EpochProofMsg:
 		return true, pm.handleEpochProof(p, msg)
 	case p.version == xdc111 && msg.Code >= pqsidecar.VoteAnnounceMsg && msg.Code <= pqsidecar.VoteBodyMsg:
-		// Announce-and-fetch vote gossip is not followed; votes still flood on 0xe0.
-		return true, nil
+		// Announced votes and timeouts are fetched; this node still floods full bodies.
+		return true, pm.handleVoteGossip(p, msg)
 	case p.version == xdc111 && msg.Code == pqsidecar.GetSidecarMsg:
 		return true, pm.serveSidecar(p, msg)
 	}
@@ -193,15 +194,18 @@ func readBody(msg p2p.Msg) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(msg.Payload, int64(msg.Size)))
 }
 
-// handleSidecarFrame stores one 0xe5 chunk. A TC sidecar or a certificate answer is dropped
-// (no certificate fetch here). A malformed frame ends the session; a frame the store refuses
+// handleSidecarFrame stores one 0xe5 chunk; a TC sidecar or a certificate answer goes to the
+// certificates by hash. A malformed frame ends the session; a frame the store refuses
 // for a budget or a duplicate does not.
 func (pm *ProtocolManager) handleSidecarFrame(p *peer, msg p2p.Msg) error {
 	body, err := readBody(msg)
 	if err != nil {
 		return err
 	}
-	if pqsidecar.IsTCSidecar(body) || pqsidecar.IsCertResponse(body) || pm.sidecars == nil {
+	if pqsidecar.IsTCSidecar(body) || pqsidecar.IsCertResponse(body) {
+		return pm.handleCertMsg(p, body)
+	}
+	if pm.sidecars == nil {
 		return nil
 	}
 	f, err := pqsidecar.DecodeFrame(body)
@@ -254,7 +258,7 @@ func (pm *ProtocolManager) serveSidecar(p *peer, msg p2p.Msg) error {
 		return err
 	}
 	if pqsidecar.IsCertRequest(body) {
-		return nil // certificates by hash are not served here
+		return pm.serveCert(p, body)
 	}
 	req, err := pqsidecar.DecodeGetSidecar(body)
 	if err != nil {
