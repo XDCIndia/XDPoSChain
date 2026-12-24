@@ -101,6 +101,7 @@ func New(eth Backend, config *Config, chainConfig *params.ChainConfig, mux *even
 // and halt your mining operation for as long as the DOS continues.
 func (m *Miner) update() {
 	events := m.mux.Subscribe(downloader.StartEvent{}, downloader.DoneEvent{}, downloader.FailedEvent{})
+	defer events.Unsubscribe()
 	for ev := range events.Chan() {
 		switch ev.Data.(type) {
 		case downloader.StartEvent:
@@ -118,6 +119,10 @@ func (m *Miner) update() {
 			if shouldStart {
 				m.Start(m.coinbase)
 			}
+			// One shot, as the comment above says: after the first sync, a sync the
+			// downloader starts for a block or two behind a peer (every few heads on a
+			// 2 s chain) must not stop the miner.
+			return
 		}
 	}
 }

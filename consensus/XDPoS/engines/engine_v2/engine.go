@@ -1548,7 +1548,9 @@ func (x *XDPoS_v2) lagging(chain consensus.ChainReader, head *types.Header) bool
 		reason = "downloading"
 	case x.HookPeerHead != nil && x.HookPeerHead() > n+maxHeadLag:
 		reason = fmt.Sprintf("peer head %d", x.HookPeerHead())
-	case x.highestQuorumCert != nil && x.highestQuorumCert.ProposedBlockInfo.Number.Uint64() > n:
+	// the block the latest QC certifies may be one block ahead, on its way (the QC travels
+	// ahead of it): that is no lag
+	case x.highestQuorumCert != nil && x.highestQuorumCert.ProposedBlockInfo.Number.Uint64() > n+1:
 		reason = fmt.Sprintf("highest QC block %d", x.highestQuorumCert.ProposedBlockInfo.Number)
 	default:
 		return false

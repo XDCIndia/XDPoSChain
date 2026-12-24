@@ -444,10 +444,9 @@ func TestSyncInfoQCOfUnknownBlockAdvancesRound(t *testing.T) {
 	assert.True(t, verified)
 	assert.Nil(t, engineV2.SyncInfoHandler(blockchain, si))
 	assert.Equal(t, info.Round+1, engineV2.GetCurrentRoundFaker(), "the newer QC did not advance the round")
-	// catching up to the QC's block: no proposal, no error (the node keeps syncing)
-	mine, err := blockchain.Engine().(*XDPoS.XDPoS).YourTurn(blockchain, head.Header(), common.HexToAddress("xdc03d9e17Ae3fF2c6712E44e25B09Ac5ee91f6c9ff"))
+	// one block behind the QC's block: no error, the node keeps going (the block is fetched)
+	_, err = blockchain.Engine().(*XDPoS.XDPoS).YourTurn(blockchain, head.Header(), common.HexToAddress("xdc03d9e17Ae3fF2c6712E44e25B09Ac5ee91f6c9ff"))
 	assert.Nil(t, err)
-	assert.False(t, mine, "proposed while the QC block is not held")
 
 	// an unknown block's QC below the threshold, or of another gap, is still refused
 	for _, bad := range []*types.QuorumCert{

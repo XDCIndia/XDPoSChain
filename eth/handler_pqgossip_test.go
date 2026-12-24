@@ -163,3 +163,32 @@ func TestPQVoteFetchTableExpires(t *testing.T) {
 		t.Fatalf("%d fetches left, want the new one", len(pm.gossip.fetches))
 	}
 }
+
+// A QC that arrives before its block makes the node ask the sender for that block at once
+// (live 5150: the block came only with the next announcement and the node lagged a round).
+func TestPQCertifiedBlockFetchedFromQCSender(t *testing.T) {
+	pm := gossipManager(t)
+	p, app := pipePeer(t, xdc100)
+	want := common.HexToHash("0xb10cc")
+	qc := &types.QuorumCert{ProposedBlockInfo: &types.BlockInfo{Hash: want, Round: 11, Number: big.NewInt(10)}, Signatures: []types.Signature{{1}}}
+	body, _ := rlp.EncodeToBytes(&types.SyncInfo{HighestQuorumCert: qc, HighestTimeoutCert: &types.TimeoutCert{Signatures: []types.Signature{}}})
+	send(t, app, SyncInfoMsg, body)
+	if err := pm.handleMsg(p); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan p2p.Msg, 1)
+	go func() {
+		if msg, err := app.ReadMsg(); err == nil {
+			got <- msg
+		}
+	}()
+	select {
+	case msg := <-got:
+		var req getBlockHeadersData
+		if msg.Code != GetBlockHeadersMsg || msg.Decode(&req) != nil || req.Origin.Hash != want {
+			t.Fatalf("asked with code %#x for %x", msg.Code, req.Origin.Hash)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the certified block was not asked for")
+	}
+}

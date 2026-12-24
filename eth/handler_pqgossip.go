@@ -128,6 +128,7 @@ func (pm *ProtocolManager) handleBFTBody(p *peer, code uint64, body []byte) erro
 			return errResp(ErrDecode, "vote: %v", err)
 		}
 		p.MarkVote(vote.Hash())
+		pm.fetchCertified(p, vote.ProposedBlockInfo)
 		// The sender never resends a message it marked as known to us, so queue
 		// it while synchronising instead of dropping it.
 		if pm.bftQueue.enqueueIf(pm.downloader.Synchronising, p.id, vote.Hash(), uint32(len(body)), &vote) {
@@ -264,6 +265,7 @@ func (pm *ProtocolManager) handleSyncInfoRef(p *peer, ref *pqsidecar.SyncInfoRef
 	}
 	si, haveQC, haveTC := g.resolve(ref)
 	if si != nil {
+		pm.fetchCertified(p, si.HighestQuorumCert.ProposedBlockInfo)
 		p.MarkSyncInfo(si.Hash())
 		pm.handleSyncInfo(p.id, si)
 		return nil
@@ -431,4 +433,24 @@ func (pm *ProtocolManager) sendTCSidecar(si *types.SyncInfo) {
 	for _, p := range pm.peers.v06Peers() {
 		_ = writeRaw(p, pqsidecar.SidecarMsg, enc)
 	}
+}
+
+// maxCertifiedFetch bounds how far above the head a certified block is fetched directly.
+const maxCertifiedFetch = 16
+
+// fetchCertified asks p at once for the block that info names (a QC or a vote of it travels
+// ahead of the block) when it is not held and lies just above the head: header and body
+// through the block fetcher, which parks a v0.6 block and asks for its sidecar. Without it the
+// block arrives only with the next announcement, a round late (live 5150).
+func (pm *ProtocolManager) fetchCertified(p *peer, info *types.BlockInfo) {
+	if pm.blockFetcher == nil || info == nil || info.Number == nil || !info.Number.IsUint64() {
+		return
+	}
+	n := info.Number.Uint64()
+	head := pm.blockchain.CurrentBlock()
+	if head == nil || n <= head.Number.Uint64() || n > head.Number.Uint64()+maxCertifiedFetch || pm.blockchain.HasBlock(info.Hash, n) {
+		return
+	}
+	// dated back so the fetcher asks now instead of waiting for more announcements
+	_ = pm.blockFetcher.Notify(p.id, info.Hash, n, time.Now().Add(-time.Second), p.RequestOneHeader, p.RequestBodies)
 }

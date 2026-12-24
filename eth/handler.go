@@ -1017,6 +1017,9 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 		}
 		p.MarkSyncInfo(syncInfo.Hash())
 		pm.gossip.putCerts(&syncInfo)
+		if syncInfo.HighestQuorumCert != nil {
+			pm.fetchCertified(p, syncInfo.HighestQuorumCert.ProposedBlockInfo)
+		}
 
 		if pm.bftQueue.enqueueIf(pm.downloader.Synchronising, p.id, syncInfo.Hash(), msg.Size, &syncInfo) {
 			break
