@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/pqsidecar"
 	"github.com/XinFinOrg/XDPoSChain/core"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
@@ -122,6 +123,9 @@ func (pm *ProtocolManager) setupSidecars(src *pqsidecar.Source) {
 	pm.sidecars = src
 	pm.held = &heldV06{blocks: map[common.Hash]heldBlock{}}
 	pm.gossip = newPQGossip()
+	if x, ok := pm.blockchain.Engine().(*XDPoS.XDPoS); ok && x.EngineV2 != nil {
+		pm.gossip.own = x.EngineV2.HighestCerts
+	}
 	pm.blockFetcher.SetSidecarParking(pm.parkV06Block)
 	pm.downloader.SetSidecarWaiter(pm.awaitSidecars)
 }

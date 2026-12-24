@@ -9,6 +9,7 @@ import (
 
 	"github.com/XinFinOrg/XDPoSChain/accounts"
 	"github.com/XinFinOrg/XDPoSChain/accounts/abi/bind/backends"
+	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/log"
@@ -237,12 +238,13 @@ func TestThrowErrorIfTimeoutMsgRoundNotEqualToCurrentRound(t *testing.T) {
 	// Timeout msg round > currentRound
 	assert.Equal(t, "timeout message round number: 2 does not match currentRound: 3", err.Error())
 
-	// Set round to 1
+	// Set round to 1: a timeout of round 2 is the next round and is pooled, one of round 3 is not
 	engineV2.SetNewRoundFaker(blockchain, types.Round(1), false)
+	timeoutMsg.Round = 3
 	err = engineV2.TimeoutHandler(blockchain, timeoutMsg)
 	assert.NotNil(t, err)
-	// Timeout msg round < currentRound
-	assert.Equal(t, "timeout message round number: 2 does not match currentRound: 1", err.Error())
+	// Timeout msg round > currentRound + 1
+	assert.Equal(t, "timeout message round number: 3 does not match currentRound: 1", err.Error())
 }
 
 func TestShouldVerifyTimeoutMessageForFirstV2Block(t *testing.T) {
@@ -425,4 +427,45 @@ func TestGetTCEpochInfo(t *testing.T) {
 	assert.Equal(t, big.NewInt(1800), epochInfo.EpochSwitchBlockInfo.Number)
 	assert.Equal(t, types.Round(900), epochInfo.EpochSwitchBlockInfo.Round)
 	assert.True(t, len(epochInfo.Masternodes) > 0, "should have masternodes")
+}
+
+// Live 5150: peers time out a round this node has not entered yet (it is a moment behind).
+// Those timeouts are pooled, survive the node entering that round, and form the TC there, so
+// the round moves on at once instead of waiting for the next QC.
+func TestTimeoutsOfTheNextRoundFormTheTC(t *testing.T) {
+	blockchain, _, _, signer, signFn, _ := PrepareXDCTestBlockChainForV2Engine(t, 905, params.TestXDPoSMockChainConfig, nil)
+	engineV2 := blockchain.Engine().(*XDPoS.XDPoS).EngineV2
+	engineV2.SetNewRoundFaker(blockchain, types.Round(5), false)
+	h := types.TimeoutSigHash(&types.TimeoutForSign{Round: types.Round(6), GapNumber: 450}).Bytes()
+	send := func(sig []byte, who common.Address) {
+		t.Helper()
+		m := &types.Timeout{Round: types.Round(6), Signature: sig, GapNumber: 450}
+		m.SetSigner(who)
+		assert.Nil(t, engineV2.TimeoutHandler(blockchain, m))
+	}
+	// two peers time out round 6 while this node is still in round 5
+	send(SignHashByPK(acc1Key, h), acc1Addr)
+	send(SignHashByPK(acc2Key, h), acc2Addr)
+	// the node enters round 6 (a QC of round 5); the early timeouts are kept
+	engineV2.SetNewRoundFaker(blockchain, types.Round(6), false)
+	send(SignHashByPK(acc3Key, h), acc3Addr)
+	own, err := signFn(accounts.Account{Address: signer}, h)
+	assert.Nil(t, err)
+	send(own, signer)
+	syncInfo := (<-engineV2.BroadcastCh).(*types.SyncInfo)
+	assert.Equal(t, types.Round(6), syncInfo.HighestTimeoutCert.Round)
+	currentRound, _, _, _, _, _ := engineV2.GetPropertiesFaker()
+	assert.Equal(t, types.Round(7), currentRound, "the TC of round 6 did not move the round")
+
+	// the leader of the round the TC opened proposes at once; the lag gate does not hold it
+	head := blockchain.CurrentHeader()
+	leaders := 0
+	for _, who := range []common.Address{signer, acc1Addr, acc2Addr, acc3Addr, voterAddr} {
+		mine, err := blockchain.Engine().(*XDPoS.XDPoS).YourTurn(blockchain, head, who)
+		assert.Nil(t, err)
+		if mine {
+			leaders++
+		}
+	}
+	assert.Equal(t, 1, leaders, "no leader proposes in the round entered by the TC")
 }

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1213,7 +1214,13 @@ func (x *XDPoS_v2) setNewRound(blockChainReader consensus.ChainReader, round typ
 	x.currentRound = round
 	x.timeoutCount = 0
 	x.timeoutWorker.Reset(blockChainReader, x.currentRound, x.highestQuorumCert.ProposedBlockInfo.Round)
-	x.timeoutPool.Clear()
+	// timeouts of the rounds left behind go; those of this round, which may have arrived
+	// a moment before the node entered it, are kept
+	for _, k := range x.timeoutPool.PoolObjKeysList() {
+		if r, err := strconv.ParseUint(strings.Split(k, ":")[0], 10, 64); err != nil || types.Round(r) < round {
+			x.timeoutPool.ClearByPoolKey(k)
+		}
+	}
 	// don't need to clean vote pool, we have other process to clean and it's not good to clean here, some edge case may break
 	// for example round gets bump during collecting vote, so we have to keep vote.
 
@@ -1574,4 +1581,11 @@ func (x *XDPoS_v2) StaleProposal(header *types.Header) bool {
 	x.lock.RLock()
 	defer x.lock.RUnlock()
 	return round < x.currentRound
+}
+
+// HighestCerts returns the highest QC and TC this node holds.
+func (x *XDPoS_v2) HighestCerts() (*types.QuorumCert, *types.TimeoutCert) {
+	x.lock.RLock()
+	defer x.lock.RUnlock()
+	return x.highestQuorumCert, x.highestTimeoutCert
 }

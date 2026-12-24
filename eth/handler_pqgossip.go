@@ -51,6 +51,8 @@ type pendingRef struct {
 
 // pqGossip is the state of the v0.6 BFT gossip.
 type pqGossip struct {
+	own func() (*types.QuorumCert, *types.TimeoutCert) // this node's highest QC and TC
+
 	bodies *lru.Cache[common.Hash, gossipBody]
 	certs  *lru.Cache[common.Hash, []byte] // QC and TC payloads by certificate hash
 
@@ -63,6 +65,7 @@ type pqGossip struct {
 
 func newPQGossip() *pqGossip {
 	return &pqGossip{
+		own: func() (*types.QuorumCert, *types.TimeoutCert) { return nil, nil },
 		bodies:  lru.NewCache[common.Hash, gossipBody](gossipBodies),
 		certs:   lru.NewCache[common.Hash, []byte](gossipCerts),
 		fetches: map[common.Hash]voteFetch{},
@@ -300,6 +303,14 @@ func (pm *ProtocolManager) handleSyncInfoRef(p *peer, ref *pqsidecar.SyncInfoRef
 func (g *pqGossip) resolve(ref *pqsidecar.SyncInfoRef) (si *types.SyncInfo, haveQC, haveTC bool) {
 	qc, haveQC := g.cert(pqsidecar.CertQC, ref.QCHash)
 	tc, haveTC := g.cert(pqsidecar.CertTC, ref.TCHash)
+	// the certificates this node holds itself resolve without a fetch
+	own, ownTC := g.own()
+	if !haveQC && own != nil && pqsidecar.QCHash(own) == ref.QCHash {
+		qc, haveQC = own, true
+	}
+	if !haveTC && ownTC != nil && pqsidecar.TCHash(ownTC) == ref.TCHash {
+		tc, haveTC = ownTC, true
+	}
 	if !haveQC || !haveTC {
 		return nil, haveQC, haveTC
 	}
@@ -360,6 +371,14 @@ func (pm *ProtocolManager) handleCertMsg(p *peer, body []byte) error {
 		}
 		g.certs.Add(pqsidecar.TCHash(tc), enc)
 		pm.retryRefs()
+		// The TC moves the round now, with this node's highest QC; the BFT handler verifies
+		// it (keys, gap, threshold) and processes it. Waiting for the SyncInfoRef that names
+		// it cost a round on live 5150.
+		if qc, _ := pm.highestCerts(); qc != nil {
+			si := &types.SyncInfo{HighestQuorumCert: qc, HighestTimeoutCert: tc}
+			p.MarkSyncInfo(si.Hash())
+			pm.handleSyncInfo(p.id, si)
+		}
 		return nil
 	}
 	r, err := pqsidecar.DecodeCertResponse(body)
@@ -453,4 +472,12 @@ func (pm *ProtocolManager) fetchCertified(p *peer, info *types.BlockInfo) {
 	}
 	// dated back so the fetcher asks now instead of waiting for more announcements
 	_ = pm.blockFetcher.Notify(p.id, info.Hash, n, time.Now().Add(-time.Second), p.RequestOneHeader, p.RequestBodies)
+}
+
+// highestCerts is the engine's highest QC and TC; nil without an XDPoS engine.
+func (pm *ProtocolManager) highestCerts() (*types.QuorumCert, *types.TimeoutCert) {
+	if pm.gossip == nil {
+		return nil, nil
+	}
+	return pm.gossip.own()
 }

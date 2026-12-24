@@ -192,3 +192,52 @@ func TestPQCertifiedBlockFetchedFromQCSender(t *testing.T) {
 		t.Fatal("the certified block was not asked for")
 	}
 }
+
+// Live 5150: a TC sidecar goes to the BFT handler at once with this node's highest QC (the
+// round moves without waiting for the SyncInfoRef); a SyncInfoRef naming this node's own QC
+// resolves without a fetch; an announced timeout (0xe9 of code 0xe1) is fetched and handled.
+func TestPQTimeoutPathsMoveTheRound(t *testing.T) {
+	pm := gossipManager(t)
+	p, app := pipePeer(t, xdc111)
+	own := &types.QuorumCert{ProposedBlockInfo: &types.BlockInfo{Hash: common.Hash{7}, Round: 41, Number: big.NewInt(100)}, Signatures: []types.Signature{{1}}, GapNumber: 45}
+	pm.gossip.own = func() (*types.QuorumCert, *types.TimeoutCert) { return own, nil }
+
+	sigs := [][]byte{{3}, {5}}
+	tcp := &pqsidecar.TCPayload{Round: 42, GapNumber: 45, TCHash: pqsidecar.TCSigsRoot(42, 45, sigs), Bitmap: [pqsidecar.BitmapBytes]byte{0x03}, Sigs: sigs}
+	raw, _ := tcp.Encode()
+	send(t, app, pqsidecar.SidecarMsg, raw)
+	if err := pm.handleMsg(p); err != nil {
+		t.Fatal(err)
+	}
+	tc := &types.TimeoutCert{Round: 42, GapNumber: 45, Signatures: []types.Signature{{3}, {5}}}
+	if !pm.knownSyncInfos.Contains((&types.SyncInfo{HighestQuorumCert: own, HighestTimeoutCert: tc}).Hash()) {
+		t.Fatal("the TC sidecar did not reach the BFT handler")
+	}
+
+	ref := &pqsidecar.SyncInfoRef{QCRound: 41, QCHash: pqsidecar.QCHash(own), TCRound: 43, TCHash: common.Hash{}}
+	enc, _ := rlp.EncodeToBytes(ref)
+	send(t, app, SyncInfoMsg, enc)
+	if err := pm.handleMsg(p); err != nil {
+		t.Fatal(err)
+	}
+	if !pm.knownSyncInfos.Contains((&types.SyncInfo{HighestQuorumCert: own, HighestTimeoutCert: &types.TimeoutCert{Signatures: []types.Signature{}}}).Hash()) {
+		t.Fatal("a SyncInfoRef naming the own QC was not resolved")
+	}
+
+	timeout := &types.Timeout{Round: 43, Signature: []byte{9}, GapNumber: 45}
+	body, _ := rlp.EncodeToBytes(timeout)
+	d := crypto.Keccak256Hash(body)
+	ann, _ := rlp.EncodeToBytes(&voteAnnounce{Code: TimeoutMsg, Round: 43, Gap: 45, Digest: d})
+	send(t, app, pqsidecar.VoteAnnounceMsg, ann)
+	if code, _ := handleAndRead(t, pm, p, app); code != pqsidecar.GetVoteMsg {
+		t.Fatalf("announced timeout answered with code %#x", code)
+	}
+	got, _ := rlp.EncodeToBytes(&voteBody{Code: TimeoutMsg, Digest: d, Body: body})
+	send(t, app, pqsidecar.VoteBodyMsg, got)
+	if err := pm.handleMsg(p); err != nil {
+		t.Fatal(err)
+	}
+	if !pm.knownTimeouts.Contains(timeout.Hash()) {
+		t.Fatal("the announced timeout was not handled")
+	}
+}

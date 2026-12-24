@@ -17,8 +17,10 @@ import (
 )
 
 func (x *XDPoS_v2) timeoutHandler(blockChainReader consensus.ChainReader, timeout *types.Timeout) error {
-	// checkRoundNumber
-	if timeout.Round != x.currentRound {
+	// checkRoundNumber: the current round, or the next one for a node a moment behind (its
+	// peers time out the round it has not entered yet; dropping those timeouts left it
+	// without a TC until the next QC, live 5150)
+	if timeout.Round != x.currentRound && timeout.Round != x.currentRound+1 {
 		return &utils.ErrIncomingMessageRoundNotEqualCurrentRound{
 			Type:          "timeout",
 			IncomingRound: timeout.Round,
