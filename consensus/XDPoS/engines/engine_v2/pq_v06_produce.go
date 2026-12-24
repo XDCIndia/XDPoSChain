@@ -10,6 +10,7 @@ package engine_v2
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 
@@ -173,4 +174,65 @@ func (x *XDPoS_v2) storeOwnSidecar(number uint64, p *pqsidecar.Payload) error {
 		}
 	}
 	return nil
+}
+
+// TCSidecar builds the WP v0.6 TC sidecar of tc: its signatures in ascending masternode-slot
+// order of the head epoch, the bitmap of those slots and the TC commitment (reference xOneGo
+// Engine.TCSidecar, xOneRS pq_gossip.rs tc_sidecar_for). It goes out before the SyncInfo
+// that names the TC.
+func (x *XDPoS_v2) TCSidecar(chain consensus.ChainReader, tc *types.TimeoutCert) (*pqsidecar.TCPayload, error) {
+	if tc == nil || len(tc.Signatures) == 0 {
+		return nil, errors.New("blank TC")
+	}
+	head := chain.CurrentHeader()
+	info, err := x.getEpochSwitchInfo(chain, nil, head.Hash())
+	if err != nil {
+		return nil, err
+	}
+	digest := types.TimeoutSigHash(&types.TimeoutForSign{Round: tc.Round, GapNumber: tc.GapNumber})
+	index, hybrid := x.pqGapEpoch(tc.GapNumber)
+	var (
+		msg  []byte
+		keys map[common.Address][]byte
+		pure = hybrid && x.pqPureGap(tc.GapNumber)
+		spec = x.roleSpec(tc.GapNumber)
+	)
+	if hybrid {
+		msg = x.timeoutMessage(tc.Round, tc.GapNumber)
+	}
+	if pure {
+		if keys, err = x.pqKeysAt(chain, tc.GapNumber, index, pqRoleTimeout); err != nil {
+			return nil, err
+		}
+	}
+	bySlot := map[int][]byte{}
+	for i, s := range tc.Signatures {
+		var who common.Address
+		if hybrid {
+			who, err = pqSigner("timeout", s, digest, msg, keys, spec.alg, spec.total, pure)
+		} else {
+			var pub []byte
+			if pub, err = crypto.Ecrecover(digest[:], s); err == nil {
+				copy(who[:], crypto.Keccak256(pub[1:])[12:])
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("TC of round %d: signature %d: %w", tc.Round, i, err)
+		}
+		slot := slices.Index(info.Masternodes, who)
+		if slot < 0 || slot >= types.MaxSignerSlots {
+			return nil, fmt.Errorf("TC of round %d: signer %s is not in the masternode list", tc.Round, who)
+		}
+		if _, ok := bySlot[slot]; !ok {
+			bySlot[slot] = s
+		}
+	}
+	slots := slices.Sorted(maps.Keys(bySlot))
+	t := &pqsidecar.TCPayload{Round: uint64(tc.Round), GapNumber: tc.GapNumber}
+	for _, slot := range slots {
+		t.Bitmap[slot/8] |= 1 << (slot % 8)
+		t.Sigs = append(t.Sigs, bySlot[slot])
+	}
+	t.TCHash = pqsidecar.TCSigsRoot(t.Round, t.GapNumber, t.Sigs)
+	return t, nil
 }

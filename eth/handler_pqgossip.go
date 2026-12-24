@@ -11,11 +11,13 @@ package eth
 
 import (
 	"bytes"
+	"math/big"
 	"sync"
 	"time"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/common/lru"
+	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/pqsidecar"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/crypto"
@@ -53,6 +55,7 @@ type pqGossip struct {
 	certs  *lru.Cache[common.Hash, []byte] // QC and TC payloads by certificate hash
 
 	mu      sync.Mutex
+	lastTC  common.Hash // the last TC whose sidecar was sent
 	fetches map[common.Hash]voteFetch
 	refs    []pendingRef
 	reqID   uint64
@@ -384,4 +387,41 @@ func (pm *ProtocolManager) serveCert(p *peer, body []byte) error {
 	}
 	log.Trace("Served certificate", "kind", req.Kind, "hash", req.Hash, "held", len(ans.Payload) > 0)
 	return writeRaw(p, pqsidecar.SidecarMsg, enc)
+}
+
+// sendTCSidecar sends, once per TC and from pqV06SidecarBlock, the TC sidecar of the TC of si
+// to every eth/111 peer, before the SyncInfo that names it.
+func (pm *ProtocolManager) sendTCSidecar(si *types.SyncInfo) {
+	g := pm.gossip
+	if g == nil || si == nil || si.HighestTimeoutCert == nil || len(si.HighestTimeoutCert.Signatures) == 0 {
+		return
+	}
+	head := pm.blockchain.CurrentBlock()
+	if head == nil || !pm.blockchain.Config().IsPQV06Sidecar(new(big.Int).Add(head.Number, common.Big1)) {
+		return
+	}
+	h := pqsidecar.TCHash(si.HighestTimeoutCert)
+	g.mu.Lock()
+	sent := g.lastTC == h
+	g.lastTC = h
+	g.mu.Unlock()
+	if sent {
+		return
+	}
+	x, ok := pm.blockchain.Engine().(*XDPoS.XDPoS)
+	if !ok || x.EngineV2 == nil {
+		return
+	}
+	t, err := x.EngineV2.TCSidecar(pm.blockchain, si.HighestTimeoutCert)
+	if err != nil {
+		log.Debug("No TC sidecar", "round", si.HighestTimeoutCert.Round, "err", err)
+		return
+	}
+	enc, err := t.Encode()
+	if err != nil {
+		return
+	}
+	for _, p := range pm.peers.v06Peers() {
+		_ = writeRaw(p, pqsidecar.SidecarMsg, enc)
+	}
 }

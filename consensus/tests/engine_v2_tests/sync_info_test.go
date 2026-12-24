@@ -3,12 +3,14 @@ package engine_v2_tests
 import (
 	"fmt"
 	"math/big"
+	"slices"
 	"testing"
 
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS"
 	"github.com/XinFinOrg/XDPoSChain/consensus/XDPoS/utils"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
+	"github.com/XinFinOrg/XDPoSChain/crypto"
 	"github.com/XinFinOrg/XDPoSChain/params"
 	"github.com/stretchr/testify/assert"
 )
@@ -384,4 +386,37 @@ func TestProcessQCSignedReplacesUnsigned(t *testing.T) {
 	}
 	_, _, highest, _, _, _ := engineV2.GetPropertiesFaker()
 	assert.Equal(t, len(signed.Signatures), len(highest.Signatures), "the signed QC did not replace the unsigned one")
+}
+
+// The TC sidecar of a TC: its signatures in ascending masternode-slot order of the head
+// epoch, the bitmap of those slots and a commitment that checks.
+func TestTCSidecarSlotOrder(t *testing.T) {
+	blockchain, _, currentBlock, _, _, _ := PrepareXDCTestBlockChainForV2Engine(t, 905, params.TestXDPoSMockChainConfig, nil)
+	engineV2 := blockchain.Engine().(*XDPoS.XDPoS).EngineV2
+	forSign := &types.TimeoutForSign{Round: types.Round(900), GapNumber: 450}
+	h := types.TimeoutSigHash(forSign).Bytes()
+	tc := &types.TimeoutCert{Round: forSign.Round, GapNumber: forSign.GapNumber, Signatures: []types.Signature{
+		SignHashByPK(voterKey, h), SignHashByPK(acc3Key, h), SignHashByPK(acc1Key, h), SignHashByPK(acc2Key, h), SignHashByPK(acc1Key, h),
+	}}
+	p, err := engineV2.TCSidecar(blockchain, tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Nil(t, p.Check())
+	masternodes := engineV2.GetMasternodes(blockchain, currentBlock.Header())
+	last := -1
+	for i, s := range p.Sigs {
+		pub, err := crypto.Ecrecover(h, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var who common.Address
+		copy(who[:], crypto.Keccak256(pub[1:])[12:])
+		slot := slices.Index(masternodes, who)
+		if slot <= last || p.Bitmap[slot/8]>>(slot%8)&1 != 1 {
+			t.Fatalf("signature %d of slot %d is out of slot order or not in the bitmap", i, slot)
+		}
+		last = slot
+	}
+	assert.Equal(t, 4, len(p.Sigs), "a repeated signer is kept once")
 }

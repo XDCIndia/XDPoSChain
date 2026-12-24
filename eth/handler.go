@@ -1201,6 +1201,7 @@ func (pm *ProtocolManager) BroadcastTimeout(timeout *types.Timeout) {
 func (pm *ProtocolManager) BroadcastSyncInfo(syncInfo *types.SyncInfo) {
 	hash := syncInfo.Hash()
 	pm.gossip.putCerts(syncInfo)
+	pm.sendTCSidecar(syncInfo)
 	peers := pm.peers.PeersWithoutSyncInfo(hash)
 	if len(peers) > 0 {
 		for _, peer := range peers {
