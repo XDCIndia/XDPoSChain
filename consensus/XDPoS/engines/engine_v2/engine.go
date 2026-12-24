@@ -369,6 +369,10 @@ func (x *XDPoS_v2) Prepare(chain consensus.ChainReader, header *types.Header) er
 		return err
 	}
 	header.Extra = extraBytes
+	if x.chainConfig.IsPQV06Sidecar(header.Number) {
+		// WP v0.6 slot 9: zero, the producer carries no body epoch proof.
+		header.SetEpochProofHash(&common.Hash{})
+	}
 
 	header.Nonce = types.BlockNonce{}
 
@@ -546,12 +550,36 @@ func (x *XDPoS_v2) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	default:
 	}
 
+	// WP v0.6: the seal signs the V2 form with the QC signatures in slot order.
+	var (
+		v06Extra *types.ExtraFields_v2
+		v06Slots []int
+		err      error
+	)
+	v06 := x.chainConfig.IsPQV06Sidecar(header.Number)
+	if v06 {
+		if v06Extra, v06Slots, err = x.v06PrepareSeal(chain, header); err != nil {
+			return nil, err
+		}
+	}
+
 	// Sign all the things — hybrid seal when in a PQ epoch, classical otherwise.
 	signature, err := x.signHybridSeal(chain, header)
 	if err != nil {
 		return nil, err
 	}
 	header.Validator = signature
+	if v06 {
+		// The v0.6 form (Extra v3, the seal hash in Validator) and its sidecar, in the
+		// local store before the block is written.
+		p, err := v06Assemble(header, v06Extra, v06Slots, signature)
+		if err != nil {
+			return nil, err
+		}
+		if err := x.storeOwnSidecar(number, p); err != nil {
+			return nil, err
+		}
+	}
 
 	// Mark the highestSelfMinedRound to make sure we only mine once per round
 	var decodedExtraField types.ExtraFields_v2
@@ -857,6 +885,12 @@ func (x *XDPoS_v2) ProposedBlockHandler(chain consensus.ChainReader, blockHeader
 	quorumCert, round, _, err := x.getExtraFields(blockHeader)
 	if err != nil {
 		return err
+	}
+	// A v0.6 header: the QC with its signatures, from the sidecar.
+	if x3, err := x.checkV06Layout(blockHeader); err == nil && x3 != nil {
+		if _, qc, err := x.v06Expand(blockHeader, x3); err == nil && qc != nil {
+			quorumCert = qc
+		}
 	}
 
 	// Generate blockInfo
