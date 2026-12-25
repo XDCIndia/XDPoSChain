@@ -84,20 +84,25 @@ func PQRegistryUpgradeCode(config *params.ChainConfig, number *big.Int, genesis 
 // nonce, then the pqPostFreezeOnboardingBlock and pqDevnetTreasuryFundBlock rows. It runs before the first
 // transaction.
 func ApplyPQRegistryUpgrade(evm *vm.EVM) {
+	// Finalise as the end of the block will: under EIP-158 an account these
+	// rows leave empty (a treasury that paid its whole balance) is deleted.
+	// Finalise(false) would clear the journal and hide it from the block's
+	// last IntermediateRoot(true).
+	deleteEmpty := evm.ChainConfig().IsEIP158(evm.Context.BlockNumber)
 	var genesis func() common.Hash
 	if get := evm.Context.GetHash; get != nil {
 		genesis = func() common.Hash { return get(0) }
 	}
 	if code := PQRegistryUpgradeCode(evm.ChainConfig(), evm.Context.BlockNumber, genesis); code != nil {
 		evm.StateDB.SetCode(PQV05RegistryAddress, code)
-		evm.StateDB.Finalise(false)
+		evm.StateDB.Finalise(deleteEmpty)
 	}
 	if c := evm.ChainConfig(); c.PQPostFreezeOnboardingBlock != nil && c.PQPostFreezeOnboardingBlock.Cmp(evm.Context.BlockNumber) == 0 {
 		ApplyPQPostFreezeOnboarding(c, evm.StateDB, evm.Context.BlockNumber)
-		evm.StateDB.Finalise(false)
+		evm.StateDB.Finalise(deleteEmpty)
 	}
 	if ApplyPQDevnetTreasuryFund(evm.ChainConfig(), evm.StateDB, evm.Context.BlockNumber) {
-		evm.StateDB.Finalise(false)
+		evm.StateDB.Finalise(deleteEmpty)
 	}
 }
 
