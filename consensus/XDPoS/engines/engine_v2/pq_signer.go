@@ -130,10 +130,10 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 	}
 	// Fast path: classical for blocks before pqConsensusBlock.
 	if !x.chainConfig.IsPQConsensus(header.Number) {
-		if err := x.recordSign(safetySeal, uint64(extra.Round), header.Number.Uint64(), sigHash(header)); err != nil {
+		if err := x.recordSign(safetySeal, uint64(extra.Round), header.Number.Uint64(), x.sealHash(header)); err != nil {
 			return nil, err
 		}
-		return signFn(accounts.Account{Address: signer}, sigHash(header).Bytes())
+		return signFn(accounts.Account{Address: signer}, x.sealHash(header).Bytes())
 	}
 
 	// Epoch-based check: mirror VerifyPQSeal's switchNum derivation.
@@ -154,13 +154,13 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 	}
 	// The record is written after the key check (a refused seal burns no round) and
 	// before any signature is made.
-	if err := x.recordSign(safetySeal, uint64(extra.Round), header.Number.Uint64(), sigHash(header)); err != nil {
+	if err := x.recordSign(safetySeal, uint64(extra.Round), header.Number.Uint64(), x.sealHash(header)); err != nil {
 		return nil, err
 	}
 	if !hybrid {
 		// Classical epoch: even though block >= pqConsensusBlock, the epoch
 		// whose switch block is switchNum has start < pqConsensusBlock.
-		return signFn(accounts.Account{Address: signer}, sigHash(header).Bytes())
+		return signFn(accounts.Account{Address: signer}, x.sealHash(header).Bytes())
 	}
 
 	// Hybrid path.
@@ -194,7 +194,7 @@ func (x *XDPoS_v2) signHybridSeal(chain consensus.ChainReader, header *types.Hea
 
 	// Self-verify before sealing.
 	keys := map[common.Address][]byte{signer: pqs.pk}
-	if _, err := hybridSignerAlg("seal", sig, sigHash(header), msg, keys, spec.alg, spec.total); err != nil {
+	if _, err := hybridSignerAlg("seal", sig, x.sealHash(header), msg, keys, spec.alg, spec.total); err != nil {
 		return nil, fmt.Errorf("hybrid seal: self-verify: %w", err)
 	}
 	return sig, nil

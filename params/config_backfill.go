@@ -214,6 +214,9 @@ var chainConfigForkOrderSpecialCaseRules = func() []chainConfigForkOrderSpecialC
 		{before: "PQMeasuredGasBlock", after: "PQExtendedMeasuredGasBlock", shouldValidate: bothPQV05RowsSet},
 		{before: "EIP1559Block", after: "PQV06SidecarBlock", shouldValidate: bothPQV05RowsSet},
 		{before: "PQV05Stage3Block", after: "PQEcdsaFreezeBlock", shouldValidate: bothPQV05RowsSet},
+		{before: "PQVerifyExtendedBlock", after: "PQLeanSigV06Block", shouldValidate: bothPQV05RowsSet},
+		// The reference orders the seal proof row against no other row.
+		{before: "PQV06SidecarBlock", after: "PQV06SealProofBlock", shouldValidate: func(_, _ *big.Int) bool { return false }},
 		// The reference orders the onboarding row against no other row.
 		{before: "PQV05Stage1Block", after: "PQPostFreezeOnboardingBlock", shouldValidate: func(_, _ *big.Int) bool { return false }},
 		{before: "PQV05Stage1Block", after: "PQDevnetTreasuryFundBlock", shouldValidate: func(_, _ *big.Int) bool { return false }},
@@ -346,6 +349,8 @@ var chainConfigCompatibilityInsertionDefs = []struct {
 	{after: "PQStrictBlock", name: "PQExtendedMeasuredGasBlock"},
 	{after: "PQStrictBlock", name: "PQV06SidecarBlock"},
 	{after: "PQStrictBlock", name: "PQEcdsaFreezeBlock"},
+	{after: "PQStrictBlock", name: "PQV06SealProofBlock"},
+	{after: "PQStrictBlock", name: "PQLeanSigV06Block"},
 	{after: "PQStrictBlock", name: "PQPostFreezeOnboardingBlock"},
 	{after: "PQStrictBlock", name: "PQDevnetTreasuryFundBlock"},
 }

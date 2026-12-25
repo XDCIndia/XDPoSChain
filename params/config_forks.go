@@ -325,6 +325,7 @@ type Rules struct {
 	IsPQExtendedMeasuredGas bool
 	IsRestrictedEcrecover   bool
 	IsPQV06Sidecar          bool
+	IsPQLeanSigV06          bool
 	IsPQEcdsaFreezeBlock    bool
 }
 
@@ -378,6 +379,7 @@ func (c *ChainConfig) Rules(num *big.Int) Rules {
 		IsPQExtendedMeasuredGas: c.IsPQExtendedMeasuredGas(num),
 		IsRestrictedEcrecover:   c.IsRestrictedEcrecover(num),
 		IsPQV06Sidecar:          c.IsPQV06Sidecar(num),
+		IsPQLeanSigV06:          c.IsPQLeanSigV06(num),
 		IsPQEcdsaFreezeBlock:    c.IsPQEcdsaFreezeBlock(num),
 	}
 }

@@ -444,6 +444,18 @@
     "xdcSpecific": true
   },
   {
+    "name": "PQV06SealProofBlock",
+    "jsonKey": "pqV06SealProofBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "PQLeanSigV06Block",
+    "jsonKey": "pqLeanSigV06Block",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
     "name": "PQPostFreezeOnboardingBlock",
     "jsonKey": "pqPostFreezeOnboardingBlock",
     "backfillSet": "builtin",

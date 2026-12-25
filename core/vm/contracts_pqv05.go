@@ -21,6 +21,7 @@ import (
 
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/crypto/pqsig"
+	"github.com/XinFinOrg/XDPoSChain/crypto/pqsig/leansig"
 	"github.com/XinFinOrg/XDPoSChain/params"
 )
 
@@ -42,6 +43,7 @@ func pqV05Precompiles(rules params.Rules) PrecompiledContracts {
 	base := rules
 	base.IsPQBlock, base.IsPQFixedVerify, base.IsPQV05Chain = false, false, false
 	base.IsPQVerify, base.IsPQVerifyExtended, base.IsPQMeasuredGas, base.IsPQExtendedMeasuredGas = false, false, false, false
+	base.IsPQLeanSigV06 = false
 	out := maps.Clone(activePrecompiledContracts(base))
 	if rules.IsPQBlock {
 		out[pqMLDSA65Addr] = &pqMLDSA65{measured: rules.IsPQMeasuredGas}
@@ -56,6 +58,7 @@ func pqV05Precompiles(rules params.Rules) PrecompiledContracts {
 			extended:    rules.IsPQVerifyExtended,
 			measured:    rules.IsPQMeasuredGas,
 			extMeasured: rules.IsPQExtendedMeasuredGas,
+			leanSig:     rules.IsPQLeanSigV06,
 		}
 	}
 	return out
@@ -80,13 +83,14 @@ const (
 // pqGasRow is the 0x0101 price of one scheme: fixed is the price that
 // replaces base (ML-DSA-87, ML-DSA-44); measured the price from
 // pqMeasuredGasBlock; extMeasured the price from pqExtendedMeasuredGasBlock.
-// Extended rows verify only from pqVerifyExtendedBlock. Source: xOneGo
+// Extended rows verify only from pqVerifyExtendedBlock, leanSig rows only
+// from pqLeanSigV06Block. Source: xOneGo
 // pkg/precompile/pq/gas.go gasTable (xOneRS 372001b8 pq_scheme.rs).
 type pqGasRow struct {
 	id                    uint16
 	base, fixed           uint64
 	measured, extMeasured uint64
-	extended              bool
+	extended, leanSig     bool
 }
 
 var pqGasTable = [...]pqGasRow{
@@ -109,18 +113,21 @@ var pqGasTable = [...]pqGasRow{
 	{id: 0x0014, base: 331_000, measured: 331_000, extended: true},
 	{id: 0x0015, base: 649_000, measured: 649_000, extended: true},
 	{id: 0x0016, base: 5_000, extended: true},
+	// leanSig (xOneRS LEANSIG_BASE_GAS_PLACEHOLDER): 50,000 + 6 per message word.
+	{id: 0x0017, base: 50_000, extended: true, leanSig: true},
 }
 
 // pqGenericBase is the base gas of id at 0x0101; false for an unknown id or
-// an extended id before pqVerifyExtendedBlock.
-func pqGenericBase(id uint16, extended, measured, extMeasured bool) (uint64, bool) {
+// an extended id before pqVerifyExtendedBlock, or a leanSig id before
+// pqLeanSigV06Block.
+func pqGenericBase(id uint16, extended, leanSig, measured, extMeasured bool) (uint64, bool) {
 	for i := range pqGasTable {
 		r := &pqGasTable[i]
 		if r.id != id {
 			continue
 		}
 		switch {
-		case r.extended && !extended:
+		case r.extended && !extended, r.leanSig && !leanSig:
 			return 0, false
 		case extMeasured && r.extMeasured != 0:
 			return r.extMeasured, true
@@ -148,7 +155,7 @@ func pqMsgGas(base uint64, n int) uint64 {
 
 // pqGenericVerify is PQ_VERIFY at 0x0101.
 type pqGenericVerify struct {
-	extended, measured, extMeasured bool
+	extended, measured, extMeasured, leanSig bool
 }
 
 func (g *pqGenericVerify) Name() string { return "pq-verify" }
@@ -160,7 +167,7 @@ func (g *pqGenericVerify) RequiredGas(input []byte) uint64 {
 	if !ok {
 		return pqRejectGas
 	}
-	base, ok := pqGenericBase(id, g.extended, g.measured, g.extMeasured)
+	base, ok := pqGenericBase(id, g.extended, g.leanSig, g.measured, g.extMeasured)
 	if !ok {
 		return pqRejectGas
 	}
@@ -173,7 +180,7 @@ func (g *pqGenericVerify) Run(input []byte) ([]byte, error) {
 	if !ok {
 		return result, nil
 	}
-	if _, ok := pqGenericBase(id, g.extended, false, false); !ok {
+	if _, ok := pqGenericBase(id, g.extended, g.leanSig, false, false); !ok {
 		return result, nil
 	}
 	var valid bool
@@ -182,6 +189,8 @@ func (g *pqGenericVerify) Run(input []byte) ([]byte, error) {
 		valid = pqsig.VerifyLeanXMSS2L16(pk, msg, sig)
 	case pqsig.AlgLeanXMSS160:
 		valid = pqsig.VerifyLeanXMSS160(pk, msg, sig)
+	case leansig.SchemeID:
+		valid = leansig.Verify(pk, msg, sig)
 	default:
 		valid = pqsig.Verify(id, pk, msg, sig) == pqsig.StatusOK
 	}

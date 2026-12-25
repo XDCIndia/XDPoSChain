@@ -1639,6 +1639,8 @@ func activeForksLegacyMapSort(c *ChainConfig, block *big.Int) []string {
 		"PQExtendedMeasuredGas":  c.IsPQExtendedMeasuredGas(block),
 		"RestrictedEcrecover":    c.IsRestrictedEcrecover(block),
 		"PQV06Sidecar":           c.IsPQV06Sidecar(block),
+		"PQV06SealProof":         c.IsPQV06SealProof(block),
+		"PQLeanSigV06":           c.IsPQLeanSigV06(block),
 		"PQECDSAFreeze":          c.IsPQEcdsaFreezeBlock(block),
 	}
 	activeForks := make([]string, 0)

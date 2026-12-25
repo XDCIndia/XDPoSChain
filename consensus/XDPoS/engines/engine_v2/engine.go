@@ -27,6 +27,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/core/state"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/core/vm"
+	"github.com/XinFinOrg/XDPoSChain/crypto"
 	"github.com/XinFinOrg/XDPoSChain/ethdb"
 	"github.com/XinFinOrg/XDPoSChain/log"
 	"github.com/XinFinOrg/XDPoSChain/params"
@@ -201,7 +202,24 @@ signing. It is the hash of the entire header apart from the 65 byte signature
 contained at the end of the extra data.
 */
 func (x *XDPoS_v2) SignHash(header *types.Header) (hash common.Hash) {
-	return sigHash(header)
+	return x.sealHash(header)
+}
+
+// sealHash is the digest the V2 proposer seal signs: sigHash, bound to the
+// v0.6 epoch proof hash from pqV06SealProofBlock (sealProofDigest).
+func (x *XDPoS_v2) sealHash(header *types.Header) common.Hash {
+	return sealProofDigest(x.chainConfig, header, sigHash(header))
+}
+
+// sealProofDigest binds the v0.6 epoch proof hash into the seal (xOneRS #6723,
+// v06_proposer_seal_digest): from pqV06SealProofBlock a header with an
+// epochProofHash p seals keccak256(digest || p); otherwise digest is unchanged.
+func sealProofDigest(cfg *params.ChainConfig, header *types.Header, digest common.Hash) common.Hash {
+	p, err := header.EpochProofHash()
+	if err != nil || p == nil || !cfg.IsPQV06SealProof(header.Number) {
+		return digest
+	}
+	return crypto.Keccak256Hash(digest[:], p[:])
 }
 
 // Initial V2 related parameters

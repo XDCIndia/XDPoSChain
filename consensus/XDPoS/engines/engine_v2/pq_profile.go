@@ -104,7 +104,7 @@ func (x *XDPoS_v2) profileTimeout(round types.Round, gap uint64) *profileScheme 
 // header's epoch: gapOf is the gap block of that epoch.
 func (x *XDPoS_v2) profileSeal(header *types.Header, round types.Round, gap uint64) *profileScheme {
 	r := uint64(round)
-	return x.newProfileScheme(x.profileBase(pqprofile.KindSeal, r, x.profileEpoch(r), gap, sigHash(header)))
+	return x.newProfileScheme(x.profileBase(pqprofile.KindSeal, r, x.profileEpoch(r), gap, x.sealHash(header)))
 }
 
 // profileGap is seal_gap: (switch - switch % epoch) - gap, saturating.

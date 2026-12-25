@@ -1,0 +1,30 @@
+# White paper v0.6 leaf rule vectors: leaf = (round - activation_round) * 3 + msg_type, checked arithmetic only.
+# columns: round, activation_round, slot, expected_literal, expected_pop_reserved
+#   slot: 0 = seal, 1 = vote, 2 = timeout (differs from v0.5 stride-3: 0 = vote, 1 = timeout, 2 = seal)
+#   expected_literal: base_offset = 0 (literal Appendix B / Section 5.5 formula, kept for comparison only)
+#   expected_pop_reserved: base_offset = 1 (leaf 0 reserved for proof of possession); the normative v0.6 value
+#   reject reasons: BeforeOrigin, UnassignedSlot, Overflow, PastLastLeaf
+1791	1791	0	0	1
+1791	1791	1	1	2
+1791	1791	2	2	3
+1791	1791	3	reject:UnassignedSlot	reject:UnassignedSlot
+1792	1791	0	3	4
+1792	1791	1	4	5
+1792	1791	2	5	6
+1790	1791	0	reject:BeforeOrigin	reject:BeforeOrigin
+0	0	0	0	1
+0	0	1	1	2
+0	0	2	2	3
+100	100	0	0	1
+100	100	1	1	2
+100	100	2	2	3
+101	100	0	3	4
+101	100	1	4	5
+101	100	2	5	6
+1431655864	100	0	4294967292	4294967293
+1431655864	100	1	4294967293	4294967294
+1431655864	100	2	4294967294	4294967295
+1431655865	100	0	4294967295	reject:PastLastLeaf
+1431655865	100	1	reject:PastLastLeaf	reject:PastLastLeaf
+6148914691236518996	1791	0	reject:PastLastLeaf	reject:Overflow
+6148914691236518997	1791	0	reject:Overflow	reject:Overflow
