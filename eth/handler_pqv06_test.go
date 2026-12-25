@@ -3,6 +3,7 @@ package eth
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math/big"
 	"os"
@@ -335,14 +336,32 @@ func TestPQV06ParkedBlockAsksAllPeersAgain(t *testing.T) {
 	pm.retryHeldSidecars(time.Now()) // just asked: no new request
 	go pm.retryHeldSidecars(time.Now().Add(2 * heldRetry))
 	want := (&pqsidecar.GetSidecar{Epoch: 20, Block: block.Hash()}).Encode()
+	// The peers are asked in peer-set order, which is not fixed, and a pipe write blocks
+	// until it is read: read every peer at once.
+	errs := make(chan error, len(apps))
 	for i, app := range apps {
-		msg, err := app.ReadMsg()
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(msg.Payload)
-		if msg.Code != pqsidecar.GetSidecarMsg || !bytes.Equal(body, want) {
-			t.Fatalf("peer %d: code %#x, body %x", i, msg.Code, body)
+		go func(i int, app *p2p.MsgPipeRW) {
+			msg, err := app.ReadMsg()
+			if err != nil {
+				errs <- err
+				return
+			}
+			body, _ := io.ReadAll(msg.Payload)
+			if msg.Code != pqsidecar.GetSidecarMsg || !bytes.Equal(body, want) {
+				errs <- fmt.Errorf("peer %d: code %#x, body %x", i, msg.Code, body)
+				return
+			}
+			errs <- nil
+		}(i, app)
+	}
+	for range apps {
+		select {
+		case err := <-errs:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("not every eth/111 peer was asked again")
 		}
 	}
 }
