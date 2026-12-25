@@ -26,6 +26,7 @@ import (
 	"github.com/XinFinOrg/XDPoSChain/common"
 	"github.com/XinFinOrg/XDPoSChain/core/rawdb"
 	"github.com/XinFinOrg/XDPoSChain/core/state"
+	"github.com/XinFinOrg/XDPoSChain/core/tracing"
 	"github.com/XinFinOrg/XDPoSChain/core/types"
 	"github.com/XinFinOrg/XDPoSChain/core/vm"
 	"github.com/XinFinOrg/XDPoSChain/params"
@@ -509,5 +510,63 @@ func TestApplyMessageEIP2780Intrinsic(t *testing.T) {
 				t.Fatalf("used gas = %d, want intrinsic %d", res.UsedGas, intrinsic)
 			}
 		})
+	}
+}
+
+// TestApothemBaseFeeBurnAt87065000 pins the testnet (Apothem) burn on the real
+// schedule. At 87,064,999 the owner gets gasUsed*price. From 87,065,000 the
+// owner gets gasUsed*(price-baseFee), and a price equal to the base fee leaves
+// the owner untouched. Mainnet does not schedule the fork.
+func TestApothemBaseFeeBurnAt87065000(t *testing.T) {
+	config := params.TestnetChainConfig
+	fork := big.NewInt(87065000)
+	if config.TIPBaseFeeBurnBlock == nil || config.TIPBaseFeeBurnBlock.Cmp(fork) != 0 {
+		t.Fatalf("testnet TIPBaseFeeBurnBlock = %v, want %v", config.TIPBaseFeeBurnBlock, fork)
+	}
+	if b := params.XDCMainnetChainConfig.TIPBaseFeeBurnBlock; b != nil {
+		t.Fatalf("mainnet TIPBaseFeeBurnBlock = %v, want nil", b)
+	}
+	var (
+		owner    = common.HexToAddress("0xa65010026b83368ca05df6e8b467985d6de3eac5")
+		coinbase = common.HexToAddress("0x9594884daf2acde67e89095702459b06dd60c302")
+		baseFee  = big.NewInt(625_000_000_000)
+		price    = big.NewInt(627_250_000_000) // block 87,065,002
+		tip      = big.NewInt(2_250_000_000)
+	)
+	run := func(number, price *big.Int) (uint64, *state.StateDB) {
+		statedb, err := state.New(types.EmptyRootHash, state.NewDatabase(rawdb.NewMemoryDatabase()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		statedb.AddBalance(testSender, big.NewInt(1e18), tracing.BalanceChangeUnspecified)
+		header := &types.Header{Number: number, Difficulty: new(big.Int), GasLimit: 84_000_000, BaseFee: baseFee}
+		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &coinbase), statedb, nil, config, vm.Config{})
+		msg := newTestMessage()
+		msg.GasLimit = 21_000
+		msg.GasPrice, msg.GasFeeCap = price, price
+		msg.GasTipCap = new(big.Int).Sub(price, baseFee)
+		res, err := ApplyMessage(evm, msg, new(GasPool).AddGas(msg.GasLimit), owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.UsedGas, statedb
+	}
+	mul := func(gas uint64, p *big.Int) *big.Int { return new(big.Int).Mul(new(big.Int).SetUint64(gas), p) }
+
+	gas, statedb := run(big.NewInt(87064999), price)
+	if got, want := statedb.GetBalance(owner), mul(gas, price); got.Cmp(want) != 0 {
+		t.Fatalf("87,064,999: owner got %v, want gasUsed*price %v", got, want)
+	}
+	gas, statedb = run(fork, price)
+	if got, want := statedb.GetBalance(owner), mul(gas, tip); got.Cmp(want) != 0 {
+		t.Fatalf("87,065,000: owner got %v, want gasUsed*(price-baseFee) %v", got, want)
+	}
+	_, statedb = run(fork, baseFee)
+	if statedb.Exist(owner) {
+		t.Fatalf("87,065,000: price == baseFee touched the owner, balance %v", statedb.GetBalance(owner))
+	}
+	// Block 87,065,002: two txs, 45,059 + 40,259 gas, credit the tip only.
+	if got, want := mul(45059+40259, tip), big.NewInt(191_965_500_000_000); got.Cmp(want) != 0 {
+		t.Fatalf("87,065,002 owner credit %v, want %v", got, want)
 	}
 }
