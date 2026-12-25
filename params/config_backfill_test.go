@@ -165,6 +165,8 @@ func TestForEachChainConfigForkBlockCoversStandardAndXDCForks(t *testing.T) {
 		"PQExtendedMeasuredGasBlock",
 		"PQV06SidecarBlock",
 		"PQEcdsaFreezeBlock",
+		"PQV06SealProofBlock",
+		"PQLeanSigV06Block",
 		"PQPostFreezeOnboardingBlock",
 		"PQDevnetTreasuryFundBlock",
 	}
@@ -1506,6 +1508,8 @@ func TestForEachChainConfigForkOrderSpecialCaseRuleCoversSpecialCaseConstraints(
 		{before: "PQMeasuredGasBlock", after: "PQExtendedMeasuredGasBlock"},
 		{before: "EIP1559Block", after: "PQV06SidecarBlock"},
 		{before: "PQV05Stage3Block", after: "PQEcdsaFreezeBlock"},
+		{before: "PQVerifyExtendedBlock", after: "PQLeanSigV06Block"},
+		{before: "PQV06SidecarBlock", after: "PQV06SealProofBlock"},
 		{before: "PQV05Stage1Block", after: "PQPostFreezeOnboardingBlock"},
 		{before: "PQV05Stage1Block", after: "PQDevnetTreasuryFundBlock"},
 	}

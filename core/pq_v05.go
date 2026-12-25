@@ -38,6 +38,10 @@ var (
 	pqRegistryV2LegacyHex string
 	//go:embed pqregistry/PQRegistry.v06.bin-runtime
 	pqRegistryV06Hex string
+	// xOneRS crates/xone-consensus/contracts/PQRegistry.leansig.bin-runtime at
+	// a9bffa00: 22,282 bytes, keccak 0x3697d711…c718013f.
+	//go:embed pqregistry/PQRegistry.leansig.bin-runtime
+	pqRegistryLeanSigHex string
 )
 
 // pqRegistryCode is the v1 runtime, or for v2 the WP v0.6 runtime (the legacy
@@ -50,6 +54,10 @@ func pqRegistryCode(v2 bool, genesis common.Hash) []byte {
 			s = pqRegistryV2LegacyHex
 		}
 	}
+	return mustRegistryHex(s)
+}
+
+func mustRegistryHex(s string) []byte {
 	code, err := hex.DecodeString(strings.TrimSpace(s))
 	if err != nil {
 		panic(fmt.Sprintf("pq registry runtime: %v", err))
@@ -95,6 +103,11 @@ func ApplyPQRegistryUpgrade(evm *vm.EVM) {
 	}
 	if code := PQRegistryUpgradeCode(evm.ChainConfig(), evm.Context.BlockNumber, genesis); code != nil {
 		evm.StateDB.SetCode(PQV05RegistryAddress, code)
+		evm.StateDB.Finalise(deleteEmpty)
+	}
+	// pqLeanSigV06Block replaces the runtime the same way, after the v1 and v2 rows.
+	if evm.ChainConfig().IsPQLeanSigV06Block(evm.Context.BlockNumber) {
+		evm.StateDB.SetCode(PQV05RegistryAddress, mustRegistryHex(pqRegistryLeanSigHex))
 		evm.StateDB.Finalise(deleteEmpty)
 	}
 	if c := evm.ChainConfig(); c.PQPostFreezeOnboardingBlock != nil && c.PQPostFreezeOnboardingBlock.Cmp(evm.Context.BlockNumber) == 0 {

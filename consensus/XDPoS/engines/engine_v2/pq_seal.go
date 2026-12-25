@@ -165,11 +165,11 @@ func (x *XDPoS_v2) genesisHash() common.Hash {
 
 // sealMessage is M' of the proposer seal of header.
 func (x *XDPoS_v2) sealMessage(header *types.Header) []byte {
-	return hybridMessage("xone/seal-v2", x.hybridSpec().alg, x.chainConfig.ChainID.Uint64(), x.genesisHash(), sigHash(header).Bytes())
+	return hybridMessage("xone/seal-v2", x.hybridSpec().alg, x.chainConfig.ChainID.Uint64(), x.genesisHash(), x.sealHash(header).Bytes())
 }
 
 // sealSignature returns the digest and 65-byte ECDSA part of header.Validator.
-// Classical 65 B seal: (sigHash(header), Validator, nil).
+// Classical 65 B seal: (x.sealHash(header), Validator, nil).
 // Hybrid 3,374 B seal: (keccak256(sealMessage(header)), Validator[:65], nil).
 func (x *XDPoS_v2) sealSignature(header *types.Header) (common.Hash, []byte, error) {
 	if err := x.checkSealLength(header); err != nil {
@@ -178,7 +178,7 @@ func (x *XDPoS_v2) sealSignature(header *types.Header) (common.Hash, []byte, err
 	if spec := x.hybridSpec(); len(header.Validator) == spec.total {
 		return crypto.Keccak256Hash(x.sealMessage(header)), header.Validator[:65], nil
 	}
-	return sigHash(header), header.Validator, nil
+	return x.sealHash(header), header.Validator, nil
 }
 
 // checkSealLength refuses a seal of the wrong size before any hashing.
@@ -400,7 +400,7 @@ func (x *XDPoS_v2) VerifyPQSeal(chain consensus.ChainReader, header *types.Heade
 		return fmt.Errorf("PQ seal check of block %d: %v", header.Number, err)
 	}
 	spec := x.hybridSpec()
-	who, err := pqSigner("seal", header.Validator, sigHash(header), x.sealMessage(header), keys, spec.alg, spec.total, x.pqPureSeal(header.Number))
+	who, err := pqSigner("seal", header.Validator, x.sealHash(header), x.sealMessage(header), keys, spec.alg, spec.total, x.pqPureSeal(header.Number))
 	if err != nil {
 		return fmt.Errorf("block %d: %v", header.Number, err)
 	}

@@ -108,6 +108,8 @@ type ChainConfig struct {
 	PQExtendedMeasuredGasBlock *big.Int                 `json:"pqExtendedMeasuredGasBlock,omitempty"`
 	PQV06SidecarBlock          *big.Int                 `json:"pqV06SidecarBlock,omitempty"`
 	PQEcdsaFreezeBlock         *big.Int                 `json:"pqEcdsaFreezeBlock,omitempty"`
+	PQV06SealProofBlock        *big.Int                 `json:"pqV06SealProofBlock,omitempty"` // v0.6 seal signs keccak256(v2 seal hash || epochProofHash)
+	PQLeanSigV06Block          *big.Int                 `json:"pqLeanSigV06Block,omitempty"`   // 0x0101 takes leanSig 0x0017; leanSig registry runtime
 	PQV05EquivocationPolicy    *PQV05EquivocationPolicy `json:"pqV05EquivocationPolicy,omitempty"`
 
 	// PQPostFreezeOnboardingBlock installs the CREATE2 deployer and the PQ frame
@@ -1193,6 +1195,9 @@ func (c *ChainConfig) ActiveForks(block *big.Int) []string {
 	if c.IsPQFixedVerify(block) {
 		activeForks = append(activeForks, "PQFixedVerify")
 	}
+	if c.IsPQLeanSigV06(block) {
+		activeForks = append(activeForks, "PQLeanSigV06")
+	}
 	if c.IsPQMeasuredGas(block) {
 		activeForks = append(activeForks, "PQMeasuredGas")
 	}
@@ -1213,6 +1218,9 @@ func (c *ChainConfig) ActiveForks(block *big.Int) []string {
 	}
 	if c.IsPQV05Stage4(block) {
 		activeForks = append(activeForks, "PQV05Stage4")
+	}
+	if c.IsPQV06SealProof(block) {
+		activeForks = append(activeForks, "PQV06SealProof")
 	}
 	if c.IsPQV06Sidecar(block) {
 		activeForks = append(activeForks, "PQV06Sidecar")

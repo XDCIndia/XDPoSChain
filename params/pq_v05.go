@@ -173,6 +173,21 @@ func (c *ChainConfig) IsRestrictedEcrecover(num *big.Int) bool {
 // IsPQV06Sidecar reports whether the v0.6 header and sidecar rules are active.
 func (c *ChainConfig) IsPQV06Sidecar(num *big.Int) bool { return isForked(c.PQV06SidecarBlock, num) }
 
+// IsPQV06SealProof reports whether the v0.6 proposer seal of num signs
+// keccak256(v2 seal hash || epochProofHash) (pqV06SealProofBlock, xOneRS #6723).
+func (c *ChainConfig) IsPQV06SealProof(num *big.Int) bool {
+	return isForked(c.PQV06SealProofBlock, num)
+}
+
+// IsPQLeanSigV06 reports whether 0x0101 verifies leanSig 0x0017 (pqLeanSigV06Block).
+func (c *ChainConfig) IsPQLeanSigV06(num *big.Int) bool { return isForked(c.PQLeanSigV06Block, num) }
+
+// IsPQLeanSigV06Block reports whether num is pqLeanSigV06Block, where the
+// leanSig registry runtime is installed. Block 0 never is.
+func (c *ChainConfig) IsPQLeanSigV06Block(num *big.Int) bool {
+	return num != nil && num.Sign() > 0 && c.PQLeanSigV06Block != nil && c.PQLeanSigV06Block.Cmp(num) == 0
+}
+
 // IsPQEcdsaFreezeBlock reports whether block validation refuses classical ECDSA
 // transactions: Stage 3 or 4 and the pqEcdsaFreezeBlock row. The pool freezes
 // from Stage 3 alone.
@@ -221,6 +236,8 @@ func (c *ChainConfig) pqV05Rows() []pqV05Row {
 		{"pqExtendedMeasuredGasBlock", c.PQExtendedMeasuredGasBlock},
 		{"pqV06SidecarBlock", c.PQV06SidecarBlock},
 		{"pqEcdsaFreezeBlock", c.PQEcdsaFreezeBlock},
+		{"pqV06SealProofBlock", c.PQV06SealProofBlock},
+		{"pqLeanSigV06Block", c.PQLeanSigV06Block},
 		{"pqPostFreezeOnboardingBlock", c.PQPostFreezeOnboardingBlock},
 		{"pqDevnetTreasuryFundBlock", c.PQDevnetTreasuryFundBlock},
 	}
@@ -254,6 +271,9 @@ func (c *ChainConfig) validatePQV05Rows() error {
 	}
 	if n := c.PQV06SidecarBlock; n != nil && !c.IsEIP1559(n) {
 		return fmt.Errorf("invalid chain config: %w: pqV06SidecarBlock %v needs eip1559Block active at that block", ErrWrongForkSwitchOrder, n)
+	}
+	if n := c.PQLeanSigV06Block; n != nil && (c.PQVerifyExtendedBlock == nil || c.PQVerifyExtendedBlock.Cmp(n) > 0) {
+		return fmt.Errorf("invalid chain config: %w: pqLeanSigV06Block %v needs pqVerifyExtendedBlock at or before it", ErrWrongForkSwitchOrder, n)
 	}
 	if n := c.RestrictedEcrecoverBlock; n != nil && !c.IsPrague(n) {
 		return fmt.Errorf("invalid chain config: %w: restrictedEcrecoverBlock %v must be at or after pragueBlock %v", ErrWrongForkSwitchOrder, n, c.PragueBlock)
