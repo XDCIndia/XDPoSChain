@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+
+	"github.com/XinFinOrg/XDPoSChain/common"
 )
 
 // The WP v0.5/v0.6 post-quantum migration rows. Chains 5150 and 5051 schedule
@@ -188,6 +190,44 @@ func (c *ChainConfig) IsPQLeanSigV06Block(num *big.Int) bool {
 	return num != nil && num.Sign() > 0 && c.PQLeanSigV06Block != nil && c.PQLeanSigV06Block.Cmp(num) == 0
 }
 
+// IsPQFrameEcdsaFreeze reports whether the secp256k1 claims of Type 0x06 frame
+// transactions fail in a block at num: Stage 3 or 4 and pqFrameEcdsaFreezeBlock.
+// The pool is not covered: it takes no type 0x06.
+func (c *ChainConfig) IsPQFrameEcdsaFreeze(num *big.Int) bool {
+	return (c.IsPQV05Stage3(num) || c.IsPQV05Stage4(num)) && isForked(c.PQFrameEcdsaFreezeBlock, num)
+}
+
+// FoundationWalletAt is the foundation wallet the reward of the checkpoint
+// block num pays: XDPoS.newFoundationWalletAddr from tipFoundationWalletBlock,
+// else the genesis address. num is the number of the paying header.
+func (c *ChainConfig) FoundationWalletAt(num *big.Int) common.Address {
+	if c.XDPoS == nil {
+		return common.Address{}
+	}
+	if c.XDPoS.NewFoundationWalletAddr != nil && isForked(c.TIPFoundationWalletBlock, num) {
+		return *c.XDPoS.NewFoundationWalletAddr
+	}
+	return c.XDPoS.FoundationWalletAddr
+}
+
+// validateFoundationWallet: with the row set the row is >= 1, the old address
+// is non-zero and the new one is non-zero and different.
+func (c *ChainConfig) validateFoundationWallet() error {
+	if c.TIPFoundationWalletBlock == nil {
+		return nil
+	}
+	if c.TIPFoundationWalletBlock.Sign() <= 0 {
+		return fmt.Errorf("invalid chain config: tipFoundationWalletBlock must be >= 1")
+	}
+	if c.XDPoS == nil || c.XDPoS.FoundationWalletAddr.IsZero() {
+		return fmt.Errorf("invalid chain config: tipFoundationWalletBlock needs XDPoS.foundationWalletAddr")
+	}
+	if n := c.XDPoS.NewFoundationWalletAddr; n == nil || n.IsZero() || *n == c.XDPoS.FoundationWalletAddr {
+		return fmt.Errorf("invalid chain config: XDPoS.newFoundationWalletAddr %v must be set, non-zero and differ from XDPoS.foundationWalletAddr", n)
+	}
+	return nil
+}
+
 // IsPQEcdsaFreezeBlock reports whether block validation refuses classical ECDSA
 // transactions: Stage 3 or 4 and the pqEcdsaFreezeBlock row. The pool freezes
 // from Stage 3 alone.
@@ -236,6 +276,7 @@ func (c *ChainConfig) pqV05Rows() []pqV05Row {
 		{"pqExtendedMeasuredGasBlock", c.PQExtendedMeasuredGasBlock},
 		{"pqV06SidecarBlock", c.PQV06SidecarBlock},
 		{"pqEcdsaFreezeBlock", c.PQEcdsaFreezeBlock},
+		{"pqFrameEcdsaFreezeBlock", c.PQFrameEcdsaFreezeBlock},
 		{"pqV06SealProofBlock", c.PQV06SealProofBlock},
 		{"pqLeanSigV06Block", c.PQLeanSigV06Block},
 		{"pqPostFreezeOnboardingBlock", c.PQPostFreezeOnboardingBlock},

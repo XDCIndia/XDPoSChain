@@ -70,12 +70,15 @@ var frameFeeRules = map[uint64]string{5054: "burn", 5055: "coinbase"}
 
 // frameClaims is the set of claims the proof frames of tx prove, each
 // message resolved against the signature hash (a zero msg stands for it).
-func frameClaims(tx *types.FrameTx, sigHash common.Hash) map[vm.FrameClaim]struct{} {
+func frameClaims(tx *types.FrameTx, sigHash common.Hash, dropSecp256k1 bool) map[vm.FrameClaim]struct{} {
 	set := map[vm.FrameClaim]struct{}{}
 	for i := range tx.Frames {
 		f := &tx.Frames[i]
 		if f.Mode != types.FrameModeProof || len(f.Data) < 64 {
 			continue
+		}
+		if dropSecp256k1 && tx.Target(f) == types.FrameSecp256k1Verifier {
+			continue // from pqFrameEcdsaFreezeBlock: the claim is not proven, so an approval resting on it fails
 		}
 		key, msg := common.BytesToHash(f.Data[:32]), common.BytesToHash(f.Data[32:64])
 		if msg == (common.Hash{}) {
@@ -362,7 +365,7 @@ func ApplyFrameTransaction(evm *vm.EVM, statedb *state.StateDB, gp *GasPool, blo
 		SignatureHash: checked.SignatureHash,
 		MaxCost:       fees.MaxCost,
 		Receipts:      make([]types.FrameReceipt, 0, len(ftx.Frames)),
-		Claims:        frameClaims(ftx, checked.SignatureHash),
+		Claims:        frameClaims(ftx, checked.SignatureHash, rules.IsPQFrameEcdsaFreeze),
 	}
 	evm.Frame = fc
 	defer func() { evm.Frame = nil }()

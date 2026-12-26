@@ -327,6 +327,7 @@ type Rules struct {
 	IsPQV06Sidecar          bool
 	IsPQLeanSigV06          bool
 	IsPQEcdsaFreezeBlock    bool
+	IsPQFrameEcdsaFreeze    bool
 }
 
 // Rules returns the fork rules that apply at the given block number.
@@ -381,5 +382,6 @@ func (c *ChainConfig) Rules(num *big.Int) Rules {
 		IsPQV06Sidecar:          c.IsPQV06Sidecar(num),
 		IsPQLeanSigV06:          c.IsPQLeanSigV06(num),
 		IsPQEcdsaFreezeBlock:    c.IsPQEcdsaFreezeBlock(num),
+		IsPQFrameEcdsaFreeze:    c.IsPQFrameEcdsaFreeze(num),
 	}
 }

@@ -1627,6 +1627,8 @@ func activeForksLegacyMapSort(c *ChainConfig, block *big.Int) []string {
 		"PQBackup":               c.IsPQBackup(block),
 		"PQConsensus":            c.IsPQConsensus(block),
 		"PQFixedVerify":          c.IsPQFixedVerify(block),
+		"PQFrameECDSAFreeze":     c.IsPQFrameEcdsaFreeze(block),
+		"TIPFoundationWallet":    isForked(c.TIPFoundationWalletBlock, block),
 		"PQStrict":               c.IsPQStrict(block),
 		"PQTx":                   c.IsPQTx(block),
 		"PQV05Stage1":            c.IsPQV05Stage1(block),

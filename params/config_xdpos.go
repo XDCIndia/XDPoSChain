@@ -48,9 +48,11 @@ type XDPoSConfig struct {
 	RewardCheckpoint     uint64         `json:"rewardCheckpoint"`     // Checkpoint block for calculate rewards.
 	Gap                  uint64         `json:"gap"`                  // Gap time preparing for the next epoch
 	FoundationWalletAddr common.Address `json:"foundationWalletAddr"` // Foundation Address Wallet
-	MaxMasternodesV2     int            `json:"maxMasternodesV2"`     // Last v1 masternodes after TIPIncrease
-	SkipV1Validation     bool           //Skip Block Validation for testing purpose, V1 consensus only
-	V2                   *V2            `json:"v2"`
+	// NewFoundationWalletAddr is the foundation wallet from tipFoundationWalletBlock.
+	NewFoundationWalletAddr *common.Address `json:"newFoundationWalletAddr,omitempty"`
+	MaxMasternodesV2        int             `json:"maxMasternodesV2"` // Last v1 masternodes after TIPIncrease
+	SkipV1Validation        bool            //Skip Block Validation for testing purpose, V1 consensus only
+	V2                      *V2             `json:"v2"`
 
 	json jsonFieldPresence `json:"-"`
 }
@@ -63,16 +65,17 @@ func (c *XDPoSConfig) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	type xdpJSON struct {
-		Period                    uint64         `json:"period"`
-		Epoch                     uint64         `json:"epoch"`
-		Reward                    uint64         `json:"reward"`
-		RewardCheckpoint          uint64         `json:"rewardCheckpoint"`
-		Gap                       uint64         `json:"gap"`
-		MaxMasternodesV2          int            `json:"maxMasternodesV2"`
-		FoundationWalletAddr      common.Address `json:"foundationWalletAddr"`
-		LegacyFoudationWalletAddr common.Address `json:"foudationWalletAddr"`
-		SkipV1Validation          bool           `json:"SkipV1Validation"`
-		V2                        *V2            `json:"v2"`
+		Period                    uint64          `json:"period"`
+		Epoch                     uint64          `json:"epoch"`
+		Reward                    uint64          `json:"reward"`
+		RewardCheckpoint          uint64          `json:"rewardCheckpoint"`
+		Gap                       uint64          `json:"gap"`
+		MaxMasternodesV2          int             `json:"maxMasternodesV2"`
+		FoundationWalletAddr      common.Address  `json:"foundationWalletAddr"`
+		LegacyFoudationWalletAddr common.Address  `json:"foudationWalletAddr"`
+		NewFoundationWalletAddr   *common.Address `json:"newFoundationWalletAddr"`
+		SkipV1Validation          bool            `json:"SkipV1Validation"`
+		V2                        *V2             `json:"v2"`
 	}
 	var decoded xdpJSON
 	if err := json.Unmarshal(data, &decoded); err != nil {
@@ -89,6 +92,7 @@ func (c *XDPoSConfig) UnmarshalJSON(data []byte) error {
 	if c.FoundationWalletAddr.IsZero() && !decoded.LegacyFoudationWalletAddr.IsZero() {
 		c.FoundationWalletAddr = decoded.LegacyFoudationWalletAddr
 	}
+	c.NewFoundationWalletAddr = decoded.NewFoundationWalletAddr
 	c.SkipV1Validation = decoded.SkipV1Validation
 	c.V2 = decoded.V2
 	c.json.capture(raw)

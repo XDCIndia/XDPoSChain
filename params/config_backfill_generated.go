@@ -404,6 +404,20 @@ var generatedChainConfigBuiltInBackfillForkBlockFields = []chainConfigBigIntFiel
 		bind:        func(c *ChainConfig) **big.Int { return &c.PQEcdsaFreezeBlock },
 	},
 	{
+		name:        "PQFrameEcdsaFreezeBlock",
+		jsonKey:     "pqFrameEcdsaFreezeBlock",
+		xdcSpecific: true,
+		get:         func(c *ChainConfig) *big.Int { return c.PQFrameEcdsaFreezeBlock },
+		bind:        func(c *ChainConfig) **big.Int { return &c.PQFrameEcdsaFreezeBlock },
+	},
+	{
+		name:        "TIPFoundationWalletBlock",
+		jsonKey:     "tipFoundationWalletBlock",
+		xdcSpecific: true,
+		get:         func(c *ChainConfig) *big.Int { return c.TIPFoundationWalletBlock },
+		bind:        func(c *ChainConfig) **big.Int { return &c.TIPFoundationWalletBlock },
+	},
+	{
 		name:        "PQV06SealProofBlock",
 		jsonKey:     "pqV06SealProofBlock",
 		xdcSpecific: true,

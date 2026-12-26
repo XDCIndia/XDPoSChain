@@ -471,6 +471,7 @@ func TestForEachChainConfigCompatibleForkBlockPairUsesForkValidationOrder(t *tes
 			want = append(want, name)
 			want = append(want, "Gas50xBlock")
 			want = append(want, "Gas2500xBlock")
+			want = append(want, "TIPFoundationWalletBlock")
 			return
 		}
 		if _, specialCase := chainConfigCompatibilitySpecialCaseFieldNames[name]; specialCase {
@@ -479,7 +480,7 @@ func TestForEachChainConfigCompatibleForkBlockPairUsesForkValidationOrder(t *tes
 		want = append(want, name)
 	})
 	// The WP v0.5/v0.6 rows sit outside the fork order and follow PQStrictBlock.
-	want = append(want, "PQV05Stage1Block", "PQV05Stage2Block", "PQV05Stage3Block", "PQV05Stage4Block", "PQVerifyBlock", "PQVerifyExtendedBlock", "PQRegistryUpgradeBlock", "PQRegistryV2UpgradeBlock", "RestrictedEcrecoverBlock", "PQMeasuredGasBlock", "PQExtendedMeasuredGasBlock", "PQV06SidecarBlock", "PQEcdsaFreezeBlock", "PQV06SealProofBlock", "PQLeanSigV06Block", "PQPostFreezeOnboardingBlock", "PQDevnetTreasuryFundBlock")
+	want = append(want, "PQV05Stage1Block", "PQV05Stage2Block", "PQV05Stage3Block", "PQV05Stage4Block", "PQVerifyBlock", "PQVerifyExtendedBlock", "PQRegistryUpgradeBlock", "PQRegistryV2UpgradeBlock", "RestrictedEcrecoverBlock", "PQMeasuredGasBlock", "PQExtendedMeasuredGasBlock", "PQV06SidecarBlock", "PQEcdsaFreezeBlock", "PQFrameEcdsaFreezeBlock", "PQV06SealProofBlock", "PQLeanSigV06Block", "PQPostFreezeOnboardingBlock", "PQDevnetTreasuryFundBlock")
 
 	assert.Equal(t, want, got)
 }

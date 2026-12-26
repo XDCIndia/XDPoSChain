@@ -147,6 +147,12 @@ func checkXDPoSCompatible(stored, newcfg *XDPoSConfig, head *big.Int, xdposRound
 	if stored.FoundationWalletAddr != newcfg.FoundationWalletAddr {
 		return newCompatError("XDPoS.FoundationWalletAddr", xdposCompatBlock(stored), xdposCompatBlock(newcfg))
 	}
+	// A wallet row that is scheduled after the stored head is not a mismatch; the compatibility
+	// check of tipFoundationWalletBlock covers a moved row. Only a changed address under a row
+	// already passed matters.
+	if stored.NewFoundationWalletAddr != nil && !equalAddressPtr(stored.NewFoundationWalletAddr, newcfg.NewFoundationWalletAddr) {
+		return newCompatError("XDPoS.NewFoundationWalletAddr", xdposCompatBlock(stored), xdposCompatBlock(newcfg))
+	}
 	if stored.MaxMasternodesV2 != newcfg.MaxMasternodesV2 {
 		return newCompatError("XDPoS.MaxMasternodesV2", xdposCompatBlock(stored), xdposCompatBlock(newcfg))
 	}

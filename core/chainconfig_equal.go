@@ -254,6 +254,9 @@ func (d *chainConfigDigest) writeXDPoS(cfg *params.XDPoSConfig) {
 	d.writeUint64(cfg.RewardCheckpoint)
 	d.writeUint64(cfg.Gap)
 	d.writeAddress(cfg.FoundationWalletAddr)
+	if cfg.NewFoundationWalletAddr != nil { // absent for every chain without the row: its digest is unchanged
+		d.writeAddress(*cfg.NewFoundationWalletAddr)
+	}
 	d.writeInt(cfg.MaxMasternodesV2)
 	d.writeBool(cfg.SkipV1Validation)
 	d.writeV2(cfg.V2)

@@ -444,6 +444,18 @@
     "xdcSpecific": true
   },
   {
+    "name": "PQFrameEcdsaFreezeBlock",
+    "jsonKey": "pqFrameEcdsaFreezeBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
+    "name": "TIPFoundationWalletBlock",
+    "jsonKey": "tipFoundationWalletBlock",
+    "backfillSet": "builtin",
+    "xdcSpecific": true
+  },
+  {
     "name": "PQV06SealProofBlock",
     "jsonKey": "pqV06SealProofBlock",
     "backfillSet": "builtin",

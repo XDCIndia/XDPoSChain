@@ -85,6 +85,8 @@ var chainConfigDigestCoveredFields = []string{
 	"PQEcdsaFreezeBlock",
 	"PQV06SealProofBlock",
 	"PQLeanSigV06Block",
+	"PQFrameEcdsaFreezeBlock",
+	"TIPFoundationWalletBlock",
 	"PQPostFreezeOnboardingBlock",
 	"PQDevnetTreasuryFundBlock",
 	"PQDevnetTreasuryFundFrom",
@@ -512,9 +514,9 @@ func TestHashChainConfigSemanticGoldenVectors(t *testing.T) {
 		want string
 	}{
 		{name: "nil", cfg: nil, want: "ceb827ad3d3884fd4d50ae6099d6d50c09a21e72ebd309708e8b69d93df19e55"},
-		{name: "testnet", cfg: params.TestnetChainConfig.Clone(), want: "32be6dcfae67d805daea26832656bc3b2d0f2d4d01ab859097a542a2ac1c4845"},
-		{name: "mainnet", cfg: params.XDCMainnetChainConfig.Clone(), want: "1ec9fcff32c288a21495ee6f5d6c7d1c9d052b03a20734e956ce6cdc0fb0f89f"},
-		{name: "testnet-berlin-drift", cfg: testnetBerlinDrift, want: "f5d61a6192634fd3022f06d0c2cb588465dc6f6584f5a99fdda96cb69cceae08"},
+		{name: "testnet", cfg: params.TestnetChainConfig.Clone(), want: "88955489599432d0da9ccc9bef945e5df3d7294104fdda0b3af90ef86eb1a199"},
+		{name: "mainnet", cfg: params.XDCMainnetChainConfig.Clone(), want: "54b74893bc8ddc03b9ff962dd90e08d77f2acc2784a85a2478555ec356951352"},
+		{name: "testnet-berlin-drift", cfg: testnetBerlinDrift, want: "ef4aa0dde81ae7d9e5502e17c5a28e4395ec98ef153939e5d0a2ce7efd385a87"},
 	}
 
 	for _, test := range tests {

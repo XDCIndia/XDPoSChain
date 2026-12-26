@@ -108,8 +108,9 @@ type ChainConfig struct {
 	PQExtendedMeasuredGasBlock *big.Int                 `json:"pqExtendedMeasuredGasBlock,omitempty"`
 	PQV06SidecarBlock          *big.Int                 `json:"pqV06SidecarBlock,omitempty"`
 	PQEcdsaFreezeBlock         *big.Int                 `json:"pqEcdsaFreezeBlock,omitempty"`
-	PQV06SealProofBlock        *big.Int                 `json:"pqV06SealProofBlock,omitempty"` // v0.6 seal signs keccak256(v2 seal hash || epochProofHash)
-	PQLeanSigV06Block          *big.Int                 `json:"pqLeanSigV06Block,omitempty"`   // 0x0101 takes leanSig 0x0017; leanSig registry runtime
+	PQFrameEcdsaFreezeBlock    *big.Int                 `json:"pqFrameEcdsaFreezeBlock,omitempty"` // Type 0x06 secp256k1 claims refused in blocks (with Stage 3 or 4)
+	PQV06SealProofBlock        *big.Int                 `json:"pqV06SealProofBlock,omitempty"`     // v0.6 seal signs keccak256(v2 seal hash || epochProofHash)
+	PQLeanSigV06Block          *big.Int                 `json:"pqLeanSigV06Block,omitempty"`       // 0x0101 takes leanSig 0x0017; leanSig registry runtime
 	PQV05EquivocationPolicy    *PQV05EquivocationPolicy `json:"pqV05EquivocationPolicy,omitempty"`
 
 	// PQPostFreezeOnboardingBlock installs the CREATE2 deployer and the PQ frame
@@ -159,6 +160,9 @@ type ChainConfig struct {
 	TIPUpgradePenaltyBlock     *big.Int `json:"tipUpgradePenaltyBlock,omitempty"`
 	TIPEpochHalvingBlock       *big.Int `json:"tipEpochHalvingBlock,omitempty"`
 	TIPProportionalRewardBlock *big.Int `json:"tipProportionalRewardBlock,omitempty"`
+	// TIPFoundationWalletBlock pays the foundation share of the reward to
+	// XDPoS.newFoundationWalletAddr for every checkpoint block at or after it.
+	TIPFoundationWalletBlock *big.Int `json:"tipFoundationWalletBlock,omitempty"`
 
 	TRC21IssuerSMC         common.Address `json:"trc21IssuerSMC,omitempty"`
 	XDCXListingSMC         common.Address `json:"xdcxListingSMC,omitempty"`
@@ -495,6 +499,13 @@ func chainConfigSemanticCliqueEqual(a, b *CliqueConfig) bool {
 	return a.Period == b.Period && a.Epoch == b.Epoch
 }
 
+func equalAddressPtr(a, b *common.Address) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func chainConfigSemanticXDPoSEqual(a, b *XDPoSConfig) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -505,6 +516,7 @@ func chainConfigSemanticXDPoSEqual(a, b *XDPoSConfig) bool {
 		a.RewardCheckpoint == b.RewardCheckpoint &&
 		a.Gap == b.Gap &&
 		a.FoundationWalletAddr == b.FoundationWalletAddr &&
+		equalAddressPtr(a.NewFoundationWalletAddr, b.NewFoundationWalletAddr) &&
 		a.MaxMasternodesV2 == b.MaxMasternodesV2 &&
 		a.SkipV1Validation == b.SkipV1Validation &&
 		chainConfigSemanticV2Equal(a.V2, b.V2)
@@ -829,6 +841,9 @@ func (c *ChainConfig) checkConfigForkOrder(withHints bool) error {
 	if c.XDPoS != nil {
 		if c.XDPoS.FoundationWalletAddr.IsZero() {
 			return fmt.Errorf("invalid chain config: %w: %s", ErrMissingForkSwitch, "XDPoS.FoundationWalletAddr")
+		}
+		if err := c.validateFoundationWallet(); err != nil {
+			return err
 		}
 		if c.XDPoS.MaxMasternodesV2 == 0 {
 			return fmt.Errorf("invalid chain config: %w: %s", ErrMissingForkSwitch, "XDPoS.MaxMasternodesV2")
@@ -1195,6 +1210,9 @@ func (c *ChainConfig) ActiveForks(block *big.Int) []string {
 	if c.IsPQFixedVerify(block) {
 		activeForks = append(activeForks, "PQFixedVerify")
 	}
+	if c.IsPQFrameEcdsaFreeze(block) {
+		activeForks = append(activeForks, "PQFrameECDSAFreeze")
+	}
 	if c.IsPQLeanSigV06(block) {
 		activeForks = append(activeForks, "PQLeanSigV06")
 	}
@@ -1254,6 +1272,9 @@ func (c *ChainConfig) ActiveForks(block *big.Int) []string {
 	}
 	if c.IsTIPFixedReward(block) {
 		activeForks = append(activeForks, "TIPFixedReward")
+	}
+	if isForked(c.TIPFoundationWalletBlock, block) {
+		activeForks = append(activeForks, "TIPFoundationWallet")
 	}
 	if c.IsTIPIncreaseMasternodes(block) {
 		activeForks = append(activeForks, "TIPIncreaseMasternodes")
