@@ -286,3 +286,15 @@ func (x *XDPoS_v2) recordSign(kind safetyKind, round, number uint64, d common.Ha
 	}
 	return r.Sign(kind, round, number, d)
 }
+
+// PQAttestSigner returns what an epoch attestation needs: the validator
+// address, its ML-DSA-65 public key and the signing function. ok is false on
+// a node that is not a validator or has no PQ key loaded.
+func (x *XDPoS_v2) PQAttestSigner() (signer common.Address, pk []byte, sign PqSignerFn, ok bool) {
+	x.signLock.RLock()
+	defer x.signLock.RUnlock()
+	if x.pqSigner == nil || x.pqSigner.fn == nil || x.signer == (common.Address{}) {
+		return common.Address{}, nil, nil, false
+	}
+	return x.signer, x.pqSigner.pk, x.pqSigner.fn, true
+}

@@ -86,6 +86,7 @@ type ProtocolManager struct {
 
 	sidecars  *pqsidecar.Source // post-quantum v0.6 sidecar store; nil before setupSidecars
 	held      *heldV06          // v0.6 blocks waiting for their sidecar
+	attest    *pqAttester       // epoch attestation state; nil before setupSidecars
 	gossip    *pqGossip         // v0.6 vote fetch and certificates by hash; nil before setupSidecars
 	txFetcher *fetcher.TxFetcher
 	peers     *peerSet
@@ -355,6 +356,7 @@ func (pm *ProtocolManager) Start(maxPeers int) {
 	if pm.sidecars != nil {
 		go pm.sidecarPruneLoop()
 		go pm.heldRetryLoop()
+		go pm.attestLoop()
 	}
 }
 

@@ -124,6 +124,7 @@ func (pm *ProtocolManager) setupSidecars(src *pqsidecar.Source) {
 	pm.sidecars = src
 	pm.held = &heldV06{blocks: map[common.Hash]heldBlock{}}
 	pm.gossip = newPQGossip()
+	pm.attest = newPQAttester()
 	if x, ok := pm.blockchain.Engine().(*XDPoS.XDPoS); ok && x.EngineV2 != nil {
 		pm.gossip.own = x.EngineV2.HighestCerts
 	}
@@ -216,6 +217,10 @@ func (pm *ProtocolManager) handleSidecarFrame(p *peer, msg p2p.Msg) error {
 	f, err := pqsidecar.DecodeFrame(body)
 	if err != nil {
 		return errResp(ErrDecode, "sidecar frame: %v", err)
+	}
+	if pqsidecar.IsAttestation(f.Payload) {
+		pm.onAttestation(p, f, body)
+		return nil
 	}
 	complete, err := pm.sidecars.Store.Insert(p.id, f.Epoch, f.Block, f.Scheme, f.Index, f.Count, f.Payload)
 	if errors.Is(err, pqsidecar.ErrStoreFull) || errors.Is(err, pqsidecar.ErrBudgetExceeded) {
